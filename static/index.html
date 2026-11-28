@@ -1,0 +1,690 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 24 24%27 fill=%27none%27 stroke=%27%23066fd1%27 stroke-width=%272%27 stroke-linecap=%27round%27 stroke-linejoin=%27round%27%3E%3Crect x=%273%27 y=%274%27 width=%2718%27 height=%278%27 rx=%273%27/%3E%3Cpath d=%27M7 8v.01M12 20H6a3 3 0 0 1-3-3v-2a3 3 0 0 1 3-3h10%27/%3E%3Cpath d=%27M19 14l-2 4h4l-2 4%27/%3E%3C/svg%3E">
+  <title>fleetctl</title>
+  <script>document.documentElement.setAttribute('data-bs-theme', localStorage.getItem('fleetctl-theme') || 'dark');</script>
+  <link href="/vendor/tabler/tabler.min.css" rel="stylesheet">
+  <link href="/vendor/tabler-icons/tabler-icons.min.css" rel="stylesheet">
+  <style>
+    .ti { font-size: 1.15em; vertical-align: -0.15em; }
+    pre.out { background: #0b0f14; color: #d6dde4; border-radius: var(--tblr-border-radius); padding: .75rem;
+              max-height: 440px; overflow: auto; white-space: pre-wrap; word-break: break-word; font-size: 12px; margin: 0; }
+    textarea.code { font-family: var(--tblr-font-monospace); font-size: 13px; }
+    textarea.snippet { font-family: var(--tblr-font-monospace); font-size: 12px; white-space: pre; resize: vertical; }
+    .server-pick { max-height: 460px; overflow: auto; }
+    .host-head { cursor: pointer; user-select: none; }
+    .host-head .chev { transition: transform .15s; }
+    .host-card.collapsed .chev { transform: rotate(-90deg); }
+    .host-card.collapsed .host-body { display: none; }
+    .tag-chip { cursor: pointer; }
+    tr.clickable { cursor: pointer; }
+    #toasts { position: fixed; bottom: 1rem; right: 1rem; z-index: 2000; width: 380px; max-width: calc(100vw - 2rem); }
+    .steps-list > li { margin-bottom: 1rem; }
+    [data-page] { display: none; } [data-page].active { display: block; }
+  </style>
+</head>
+<body>
+<div class="page">
+  <!-- ======================= NAVBAR ======================= -->
+  <header class="navbar navbar-expand-md d-print-none">
+    <div class="container-xl">
+      <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navMenu"><span class="navbar-toggler-icon"></span></button>
+      <a href="#run" class="navbar-brand navbar-brand-autodark pe-0 pe-md-3">
+        <i class="ti ti-server-bolt text-primary me-2"></i>fleetctl
+      </a>
+      <div class="navbar-nav flex-row order-md-last align-items-center">
+        <a href="#" class="nav-link px-2" id="themeToggle" title="Toggle dark / light"><i class="ti ti-moon"></i></a>
+        <div class="nav-item dropdown">
+          <a href="#" class="nav-link d-flex lh-1 text-reset p-0 ps-2" data-bs-toggle="dropdown">
+            <span class="avatar avatar-sm bg-primary-lt" id="meAvatar">?</span>
+            <div class="d-none d-xl-block ps-2"><div id="meName">…</div><div class="mt-1 small text-secondary">Signed in</div></div>
+          </a>
+          <div class="dropdown-menu dropdown-menu-end dropdown-menu-arrow">
+            <a href="#" class="dropdown-item" onclick="openMyPassword(); return false;"><i class="ti ti-key me-2"></i>Change password</a>
+            <div class="dropdown-divider"></div>
+            <a href="#" class="dropdown-item text-danger" onclick="signOut(); return false;"><i class="ti ti-logout me-2"></i>Sign out</a>
+          </div>
+        </div>
+      </div>
+      <div class="collapse navbar-collapse" id="navMenu">
+        <ul class="navbar-nav">
+          <li class="nav-item" data-nav="run"><a class="nav-link" href="#run"><i class="ti ti-player-play me-2"></i>Run</a></li>
+          <li class="nav-item" data-nav="servers"><a class="nav-link" href="#servers"><i class="ti ti-server me-2"></i>Servers</a></li>
+          <li class="nav-item" data-nav="commands"><a class="nav-link" href="#commands"><i class="ti ti-terminal-2 me-2"></i>Commands</a></li>
+          <li class="nav-item" data-nav="history"><a class="nav-link" href="#history"><i class="ti ti-history me-2"></i>History</a></li>
+          <li class="nav-item" data-nav="users"><a class="nav-link" href="#users"><i class="ti ti-users me-2"></i>Users</a></li>
+        </ul>
+      </div>
+    </div>
+  </header>
+
+  <div class="page-wrapper">
+    <!-- ======================= RUN ======================= -->
+    <section data-page="run">
+      <div class="page-header d-print-none"><div class="container-xl"><div class="row align-items-center">
+        <div class="col"><div class="page-pretitle">Operations</div><h2 class="page-title">Run a command</h2></div>
+      </div></div></div>
+      <div class="page-body"><div class="container-xl">
+        <div class="row row-cards">
+          <div class="col-lg-4">
+            <div class="card">
+              <div class="card-header">
+                <h3 class="card-title">Targets</h3>
+                <div class="card-actions"><span class="badge bg-primary-lt" id="selCount">0 selected</span></div>
+              </div>
+              <div class="card-body border-bottom py-3">
+                <div class="input-icon mb-2">
+                  <span class="input-icon-addon"><i class="ti ti-search"></i></span>
+                  <input id="srvFilter" class="form-control" placeholder="Filter servers…">
+                </div>
+                <div class="d-flex flex-wrap gap-1 align-items-center">
+                  <button class="btn btn-sm" onclick="selectAll(true)">All</button>
+                  <button class="btn btn-sm" onclick="selectAll(false)">None</button>
+                  <span id="tagButtons" class="d-flex flex-wrap gap-1"></span>
+                </div>
+              </div>
+              <div class="list-group list-group-flush server-pick" id="srvPick"></div>
+            </div>
+          </div>
+          <div class="col-lg-8">
+            <div class="card">
+              <div class="card-header"><h3 class="card-title">Command</h3></div>
+              <div class="card-body">
+                <div class="mb-3">
+                  <label class="form-label">Saved command</label>
+                  <select id="cmdPick" class="form-select"></select>
+                </div>
+                <div class="mb-3">
+                  <label class="form-label">Script <span class="form-label-description">bash on each target — edit for a one-off</span></label>
+                  <textarea id="script" class="form-control code" rows="9" spellcheck="false"></textarea>
+                </div>
+                <div class="row g-3 align-items-center">
+                  <div class="col-auto">
+                    <label class="form-check form-switch mb-0">
+                      <input class="form-check-input" type="checkbox" id="useSudo" checked>
+                      <span class="form-check-label">Run as root (sudo)</span>
+                    </label>
+                  </div>
+                  <div class="col-auto">
+                    <div class="input-group input-group-sm" style="width: 170px">
+                      <span class="input-group-text">Timeout</span>
+                      <input type="number" class="form-control" id="timeout" value="1800">
+                      <span class="input-group-text">s</span>
+                    </div>
+                  </div>
+                  <div class="col text-end">
+                    <button class="btn btn-primary" onclick="runJob()"><i class="ti ti-player-play me-2"></i>Run on selected</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div class="col-12" id="jobView"></div>
+        </div>
+      </div></div>
+    </section>
+
+    <!-- ======================= SERVERS ======================= -->
+    <section data-page="servers">
+      <div class="page-header d-print-none"><div class="container-xl"><div class="row align-items-center">
+        <div class="col"><div class="page-pretitle">Inventory</div><h2 class="page-title">Servers</h2></div>
+        <div class="col-auto"><button class="btn btn-primary" onclick="openServerModal()"><i class="ti ti-plus me-2"></i>Add server</button></div>
+      </div></div></div>
+      <div class="page-body"><div class="container-xl">
+        <div class="row row-cards">
+          <div class="col-12">
+            <div class="card">
+              <div class="table-responsive">
+                <table class="table table-vcenter card-table">
+                  <thead><tr><th>Name</th><th>Address</th><th>Tags</th><th>OS</th><th>Last seen</th><th>Host key</th><th class="w-1"></th></tr></thead>
+                  <tbody id="srvTable"></tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+          <div class="col-12">
+            <div class="card">
+              <div class="card-header"><h3 class="card-title"><i class="ti ti-rocket me-2"></i>Onboarding a new Debian server</h3></div>
+              <div class="card-body">
+                <ol class="steps-list ps-3 mb-0">
+                  <li>On the new server, run <code>tailscale ip -4</code> and enter its address:
+                    <input id="obHost" class="form-control mt-2" style="max-width: 360px" placeholder="100.x.y.z or tailscale name"></li>
+                  <li>Set the server up once, using <b>either</b> option:
+                    <div class="row row-cards mt-1">
+                      <div class="col-xl-7">
+                        <div class="card card-sm">
+                          <div class="card-header">
+                            <h4 class="card-title">Option A — paste into the new server's terminal (as root)</h4>
+                            <div class="card-actions"><button class="btn btn-sm" onclick="copyText('#obPaste', this)"><i class="ti ti-copy me-1"></i>Copy</button></div>
+                          </div>
+                          <div class="card-body p-2"><textarea id="obPaste" class="form-control snippet" readonly rows="10"></textarea></div>
+                        </div>
+                      </div>
+                      <div class="col-xl-5">
+                        <div class="card card-sm">
+                          <div class="card-header">
+                            <h4 class="card-title">Option B — run on the command server (as root)</h4>
+                            <div class="card-actions"><button class="btn btn-sm" onclick="copyText('#obScp', this)"><i class="ti ti-copy me-1"></i>Copy</button></div>
+                          </div>
+                          <div class="card-body p-2">
+                            <textarea id="obScp" class="form-control snippet" readonly rows="4"></textarea>
+                            <div class="text-secondary small mt-2">Copies <code>bootstrap-debian.sh</code> over and runs it. Needs root SSH from the command server to the new server (you'll be asked for its password).</div>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                    <div class="text-secondary small mt-2">Success ends with a line starting <code>uid=…(fleetctl)</code>.</div></li>
+                  <li>Add it: <button class="btn btn-sm btn-primary ms-1" onclick="prefillFromOnboarding()"><i class="ti ti-plus me-1"></i>Add server with this address</button></li>
+                  <li>Click <b>Test</b> on its row — expect <i>"connected … passwordless sudo OK"</i>.</li>
+                </ol>
+                <details class="mt-3"><summary class="text-secondary">This control server's public key</summary>
+                  <code class="d-block mt-2 text-break" id="pubkey"></code></details>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div></div>
+    </section>
+
+    <!-- ======================= COMMANDS ======================= -->
+    <section data-page="commands">
+      <div class="page-header d-print-none"><div class="container-xl"><div class="row align-items-center">
+        <div class="col"><div class="page-pretitle">Library</div><h2 class="page-title">Saved commands</h2></div>
+        <div class="col-auto"><button class="btn btn-primary" onclick="editCommand(null)"><i class="ti ti-plus me-2"></i>New command</button></div>
+      </div></div></div>
+      <div class="page-body"><div class="container-xl">
+        <div class="row row-cards">
+          <div class="col-lg-4">
+            <div class="card"><div class="list-group list-group-flush" id="cmdList"></div></div>
+          </div>
+          <div class="col-lg-8">
+            <div class="card">
+              <div class="card-header"><h3 class="card-title" id="cmdFormTitle">New command</h3></div>
+              <div class="card-body">
+                <input type="hidden" id="cId">
+                <div class="mb-3"><label class="form-label required">Name</label><input id="cName" class="form-control"></div>
+                <div class="mb-3"><label class="form-label required">Script</label>
+                  <textarea id="cScript" class="form-control code" rows="14" spellcheck="false"></textarea>
+                  <div class="form-hint">Runs with no terminal attached: prompts get no answer. Use flags like <code>-y</code>, <code>--force</code>, <code>--no-interaction</code>.</div></div>
+                <div class="row g-3 align-items-center">
+                  <div class="col-auto"><label class="form-check form-switch mb-0">
+                    <input class="form-check-input" type="checkbox" id="cSudo" checked><span class="form-check-label">Run as root (sudo)</span></label></div>
+                  <div class="col-auto"><div class="input-group input-group-sm" style="width: 170px">
+                    <span class="input-group-text">Timeout</span><input type="number" class="form-control" id="cTimeout" value="1800"><span class="input-group-text">s</span></div></div>
+                </div>
+              </div>
+              <div class="card-footer d-flex">
+                <button class="btn btn-outline-danger" id="cDelete" onclick="deleteCommand()"><i class="ti ti-trash me-1"></i>Delete</button>
+                <button class="btn btn-primary ms-auto" onclick="saveCommand()"><i class="ti ti-device-floppy me-1"></i>Save</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div></div>
+    </section>
+
+    <!-- ======================= HISTORY ======================= -->
+    <section data-page="history">
+      <div class="page-header d-print-none"><div class="container-xl"><div class="row align-items-center">
+        <div class="col"><div class="page-pretitle">Audit</div><h2 class="page-title">Job history</h2></div>
+        <div class="col-auto"><button class="btn" onclick="loadHistory()"><i class="ti ti-refresh me-1"></i>Refresh</button></div>
+      </div></div></div>
+      <div class="page-body"><div class="container-xl">
+        <div class="row row-cards">
+          <div class="col-12">
+            <div class="card"><div class="table-responsive">
+              <table class="table table-vcenter card-table table-hover">
+                <thead><tr><th class="w-1">#</th><th>Command</th><th>By</th><th>Started</th><th>Duration</th><th>Hosts</th><th>Status</th></tr></thead>
+                <tbody id="jobTable"></tbody>
+              </table>
+            </div></div>
+          </div>
+          <div class="col-12" id="historyJobView"></div>
+        </div>
+      </div></div>
+    </section>
+
+    <!-- ======================= USERS ======================= -->
+    <section data-page="users">
+      <div class="page-header d-print-none"><div class="container-xl"><div class="row align-items-center">
+        <div class="col"><div class="page-pretitle">Access</div><h2 class="page-title">Users</h2></div>
+        <div class="col-auto"><button class="btn btn-primary" onclick="openUserModal()"><i class="ti ti-user-plus me-2"></i>Add user</button></div>
+      </div></div></div>
+      <div class="page-body"><div class="container-xl">
+        <div class="card">
+          <div class="table-responsive">
+            <table class="table table-vcenter card-table">
+              <thead><tr><th>Username</th><th>Created</th><th>Last sign-in</th><th>Active sessions</th><th class="w-1"></th></tr></thead>
+              <tbody id="userTable"></tbody>
+            </table>
+          </div>
+          <div class="card-footer text-secondary small"><i class="ti ti-shield-lock me-1"></i>Every user has full access, which means root on every managed server. Only add people who should have that.</div>
+        </div>
+      </div></div>
+    </section>
+  </div>
+</div>
+
+<!-- ======================= MODALS ======================= -->
+<div class="modal modal-blur fade" id="serverModal" tabindex="-1">
+  <div class="modal-dialog modal-dialog-centered"><div class="modal-content">
+    <div class="modal-header"><h5 class="modal-title" id="srvModalTitle">Add server</h5><button type="button" class="btn-close" data-bs-dismiss="modal"></button></div>
+    <div class="modal-body">
+      <input type="hidden" id="sId">
+      <div class="mb-3"><label class="form-label required">Name</label><input id="sName" class="form-control" placeholder="havelock-fspbx"></div>
+      <div class="mb-3"><label class="form-label required">Tailscale IP or MagicDNS name</label><input id="sHost" class="form-control" placeholder="100.x.y.z"></div>
+      <div class="mb-3"><label class="form-label">Tags</label><input id="sTags" class="form-control" placeholder="pbx, fspbx">
+        <div class="form-hint">Comma separated. Click a tag on the Run page to select every server that has it.</div></div>
+      <div class="mb-3"><label class="form-label">Notes</label><input id="sNotes" class="form-control"></div>
+      <details id="sAdvanced"><summary class="text-secondary">Advanced (SSH user / port)</summary>
+        <div class="row g-2 mt-1">
+          <div class="col"><label class="form-label">SSH user</label><input id="sUser" class="form-control" value="fleetctl">
+            <div class="form-hint">Leave as <b>fleetctl</b>, the user the setup step creates.</div></div>
+          <div class="col-3"><label class="form-label">Port</label><input id="sPort" type="number" class="form-control" value="22"></div>
+        </div>
+      </details>
+      <div class="alert alert-danger mt-3 mb-0 d-none" id="srvModalErr"></div>
+    </div>
+    <div class="modal-footer">
+      <button class="btn me-auto" data-bs-dismiss="modal">Cancel</button>
+      <button class="btn btn-primary" onclick="saveServer()"><i class="ti ti-device-floppy me-1"></i>Save</button>
+    </div>
+  </div></div>
+</div>
+
+<div class="modal modal-blur fade" id="confirmModal" tabindex="-1">
+  <div class="modal-dialog modal-sm modal-dialog-centered"><div class="modal-content">
+    <div class="modal-status" id="confirmStatus"></div>
+    <div class="modal-body text-center py-4">
+      <i class="ti ti-alert-triangle mb-2" id="confirmIcon" style="font-size: 2.5rem"></i>
+      <h3 id="confirmTitle"></h3>
+      <div class="text-secondary" id="confirmBody"></div>
+    </div>
+    <div class="modal-footer"><div class="w-100"><div class="row">
+      <div class="col"><button class="btn w-100" data-bs-dismiss="modal">Cancel</button></div>
+      <div class="col"><button class="btn w-100" id="confirmOk">OK</button></div>
+    </div></div></div>
+  </div></div>
+</div>
+
+<div class="modal modal-blur fade" id="pwModal" tabindex="-1">
+  <div class="modal-dialog modal-sm modal-dialog-centered"><div class="modal-content">
+    <div class="modal-header"><h5 class="modal-title" id="pwTitle">Change password</h5><button type="button" class="btn-close" data-bs-dismiss="modal"></button></div>
+    <div class="modal-body">
+      <div class="mb-3" id="pwUserWrap"><label class="form-label required">Username</label><input id="pwUser" class="form-control" autocomplete="off"></div>
+      <div class="mb-3" id="pwCurrentWrap"><label class="form-label required">Current password</label><input id="pwCurrent" type="password" class="form-control" autocomplete="current-password"></div>
+      <div class="mb-3"><label class="form-label required">New password</label><input id="pwNew" type="password" class="form-control" autocomplete="new-password">
+        <div class="form-hint">At least 8 characters.</div></div>
+      <div class="mb-1"><label class="form-label required">Confirm new password</label><input id="pwConfirm" type="password" class="form-control" autocomplete="new-password"></div>
+      <div class="alert alert-danger mt-3 mb-0 d-none" id="pwErr"></div>
+    </div>
+    <div class="modal-footer"><button class="btn me-auto" data-bs-dismiss="modal">Cancel</button><button class="btn btn-primary" id="pwSave">Save</button></div>
+  </div></div>
+</div>
+
+<div id="toasts"></div>
+
+<script src="/vendor/tabler/tabler.min.js"></script>
+<script>
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const fmtTime = t => t ? new Date(t * 1000).toLocaleString() : '—';
+const fmtAgo = t => { if (!t) return 'never'; const s = Date.now() / 1000 - t; return s < 60 ? 'just now' : s < 3600 ? Math.floor(s / 60) + 'm ago' : s < 86400 ? Math.floor(s / 3600) + 'h ago' : Math.floor(s / 86400) + 'd ago'; };
+const fmtDur = (a, b) => { if (!a) return '—'; const s = Math.round((b || Date.now() / 1000) - a); return s < 60 ? s + 's' : Math.floor(s / 60) + 'm ' + (s % 60) + 's'; };
+const STATUS = { ok: ['bg-success-lt', 'circle-check', 'OK'], failed: ['bg-danger-lt', 'circle-x', 'Failed'], timeout: ['bg-danger-lt', 'clock-x', 'Timeout'],
+  interrupted: ['bg-danger-lt', 'player-stop', 'Interrupted'], running: ['bg-blue-lt', 'loader-2', 'Running'], queued: ['bg-yellow-lt', 'clock', 'Queued'] };
+const badge = s => { const [c, i, l] = STATUS[s] || ['bg-secondary-lt', 'point', s]; return `<span class="badge ${c}"><i class="ti ti-${i} me-1"></i>${esc(l)}</span>`; };
+const tagChips = tags => tags.split(',').filter(Boolean).map(t => `<span class="badge bg-azure-lt me-1">${esc(t)}</span>`).join('');
+const modal = id => tabler.Modal.getOrCreateInstance(document.getElementById(id));
+
+async function api(method, url, body) {
+  const r = await fetch(url, { method, headers: body ? { 'Content-Type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined });
+  if (r.status === 401) { location.href = '/login'; throw new Error('Signed out'); }
+  if (!r.ok) {
+    let d = await r.text();
+    try { d = JSON.parse(d).detail; if (Array.isArray(d)) d = d.map(x => (x.loc || []).slice(-1)[0] + ': ' + x.msg).join('; '); } catch {}
+    throw new Error(d || r.statusText);
+  }
+  return (r.headers.get('content-type') || '').includes('json') ? r.json() : r.text();
+}
+
+function toast(kind, text, ms = 6000) {
+  const icon = { success: 'circle-check', danger: 'alert-circle', warning: 'alert-triangle', info: 'info-circle' }[kind] || 'info-circle';
+  const el = document.createElement('div');
+  el.className = `alert alert-${kind} alert-dismissible shadow-sm mb-2`;
+  el.innerHTML = `<div class="d-flex"><i class="ti ti-${icon} alert-icon me-2"></i><div class="text-break">${esc(text)}</div></div><a class="btn-close" onclick="this.parentElement.remove()"></a>`;
+  $('#toasts').prepend(el);
+  if (ms) setTimeout(() => el.remove(), ms);
+}
+
+function confirmBox({ title, body = '', ok = 'Confirm', danger = false }) {
+  return new Promise(resolve => {
+    $('#confirmTitle').textContent = title;
+    $('#confirmBody').innerHTML = body;
+    $('#confirmStatus').className = 'modal-status ' + (danger ? 'bg-danger' : 'bg-primary');
+    $('#confirmIcon').className = 'ti mb-2 ' + (danger ? 'ti-alert-triangle text-danger' : 'ti-player-play text-primary');
+    const btn = $('#confirmOk'); btn.textContent = ok; btn.className = 'btn w-100 ' + (danger ? 'btn-danger' : 'btn-primary');
+    let answered = false;
+    btn.onclick = () => { answered = true; modal('confirmModal').hide(); resolve(true); };
+    document.getElementById('confirmModal').addEventListener('hidden.bs.modal', () => { if (!answered) resolve(false); }, { once: true });
+    modal('confirmModal').show();
+  });
+}
+
+// ---------------- routing (hash based)
+const PAGES = ['run', 'servers', 'commands', 'history', 'users'];
+function route() {
+  const page = PAGES.includes(location.hash.slice(1)) ? location.hash.slice(1) : 'run';
+  document.querySelectorAll('[data-page]').forEach(s => s.classList.toggle('active', s.dataset.page === page));
+  document.querySelectorAll('[data-nav]').forEach(li => li.classList.toggle('active', li.dataset.nav === page));
+  ({ servers: loadServers, commands: loadCommands, history: loadHistory, users: loadUsers })[page]?.();
+}
+window.addEventListener('hashchange', route);
+
+// ---------------- theme + session
+function applyThemeIcon() { $('#themeToggle i').className = 'ti ' + (document.documentElement.getAttribute('data-bs-theme') === 'dark' ? 'ti-sun' : 'ti-moon'); }
+$('#themeToggle').onclick = e => {
+  e.preventDefault();
+  const t = document.documentElement.getAttribute('data-bs-theme') === 'dark' ? 'light' : 'dark';
+  document.documentElement.setAttribute('data-bs-theme', t); localStorage.setItem('fleetctl-theme', t); applyThemeIcon();
+};
+let ME = null;
+async function loadMe() {
+  ME = await api('GET', '/api/me');
+  $('#meName').textContent = ME.username;
+  $('#meAvatar').textContent = ME.username.slice(0, 2).toUpperCase();
+}
+async function signOut() { await api('POST', '/api/logout').catch(() => {}); location.href = '/login'; }
+
+// ---------------- servers
+let SERVERS = [], COMMANDS = [], selected = new Set(), pollTimer = null;
+async function loadServers() {
+  SERVERS = await api('GET', '/api/servers');
+  const ids = new Set(SERVERS.map(s => s.id)); selected = new Set([...selected].filter(i => ids.has(i)));
+  renderServerPicker(); renderServerTable();
+}
+function renderServerPicker() {
+  const f = $('#srvFilter').value.toLowerCase();
+  const list = SERVERS.filter(s => !f || (s.name + ' ' + s.host + ' ' + s.tags).toLowerCase().includes(f));
+  $('#srvPick').innerHTML = list.map(s => `
+    <label class="list-group-item list-group-item-action d-flex align-items-center gap-2">
+      <input class="form-check-input m-0" type="checkbox" ${selected.has(s.id) ? 'checked' : ''} onchange="toggleSel(${s.id}, this.checked)">
+      <span class="flex-fill">
+        <span class="fw-medium">${esc(s.name)}</span> <span class="text-secondary small font-monospace">${esc(s.host)}</span>
+        <div class="mt-1">${tagChips(s.tags)}</div>
+      </span>
+      ${s.fingerprint ? '' : '<span class="badge bg-yellow-lt" title="Click Test on the Servers page first">untested</span>'}
+    </label>`).join('') || `<div class="list-group-item text-secondary">${SERVERS.length ? 'No match.' : 'No servers yet — add them on the <a href="#servers">Servers</a> page.'}</div>`;
+  const tags = [...new Set(SERVERS.flatMap(s => s.tags.split(',').filter(Boolean)))].sort();
+  $('#tagButtons').innerHTML = tags.map(t => `<span class="badge bg-azure-lt tag-chip" onclick="selectTag('${esc(t)}')" title="Select all '${esc(t)}' servers"><i class="ti ti-plus me-1"></i>${esc(t)}</span>`).join('');
+  $('#selCount').textContent = selected.size + ' selected';
+}
+$('#srvFilter').oninput = renderServerPicker;
+function toggleSel(id, on) { on ? selected.add(id) : selected.delete(id); $('#selCount').textContent = selected.size + ' selected'; }
+function selectAll(on) { selected = new Set(on ? SERVERS.map(s => s.id) : []); renderServerPicker(); }
+function selectTag(t) { SERVERS.filter(s => s.tags.split(',').includes(t)).forEach(s => selected.add(s.id)); renderServerPicker(); }
+
+function renderServerTable() {
+  $('#srvTable').innerHTML = SERVERS.map(s => `<tr>
+    <td><div class="fw-medium">${esc(s.name)}</div>${s.notes ? `<div class="text-secondary small">${esc(s.notes)}</div>` : ''}</td>
+    <td class="font-monospace small">${s.username !== 'fleetctl' ? `<span class="text-danger" title="Should normally be fleetctl">${esc(s.username)}</span>@` : ''}${esc(s.host)}${s.port != 22 ? ':' + s.port : ''}</td>
+    <td>${tagChips(s.tags)}</td>
+    <td>${s.os_info ? esc(s.os_info) : '<span class="text-secondary">—</span>'}</td>
+    <td class="text-secondary" title="${fmtTime(s.last_seen)}">${fmtAgo(s.last_seen)}</td>
+    <td>${s.fingerprint ? `<span class="badge bg-green-lt" title="${esc(s.fingerprint)}"><i class="ti ti-lock me-1"></i>trusted</span>` : '<span class="badge bg-yellow-lt">not tested</span>'}</td>
+    <td><div class="btn-list flex-nowrap">
+      <button class="btn btn-sm btn-primary" id="test-${s.id}" onclick="testServer(${s.id})"><i class="ti ti-plug-connected me-1"></i>Test</button>
+      <div class="dropdown">
+        <button class="btn btn-sm btn-icon" data-bs-toggle="dropdown"><i class="ti ti-dots-vertical"></i></button>
+        <div class="dropdown-menu dropdown-menu-end">
+          <a class="dropdown-item" href="#" onclick="openServerModal(${s.id}); return false;"><i class="ti ti-edit me-2"></i>Edit</a>
+          <a class="dropdown-item" href="#" onclick="resetKey(${s.id}); return false;"><i class="ti ti-key-off me-2"></i>Reset host key</a>
+          <div class="dropdown-divider"></div>
+          <a class="dropdown-item text-danger" href="#" onclick="deleteServer(${s.id}); return false;"><i class="ti ti-trash me-2"></i>Delete</a>
+        </div>
+      </div></div></td></tr>`).join('') || '<tr><td colspan="7" class="text-secondary text-center py-4">No servers yet — follow the onboarding steps below.</td></tr>';
+}
+async function testServer(id) {
+  const s = SERVERS.find(x => x.id === id), btn = $('#test-' + id);
+  btn.classList.add('btn-loading'); btn.disabled = true;
+  try {
+    const r = await api('POST', `/api/servers/${id}/test`);
+    if (r.ok) toast(r.sudo ? 'success' : 'warning', `${s.name}: connected — ${r.os}. ${r.sudo ? 'Passwordless sudo OK.' : 'Passwordless sudo is NOT working.'}` + (r.trusted_now ? ` Trusted host key ${r.fingerprint}.` : ''));
+    else toast('danger', `${s.name}: ${r.error}`, 15000);
+  } catch (e) { toast('danger', e.message); }
+  loadServers();
+}
+function openServerModal(id) {
+  const s = SERVERS.find(x => x.id === id) || { id: '', name: '', host: '', username: 'fleetctl', port: 22, tags: 'pbx', notes: '' };
+  $('#sId').value = s.id; $('#sName').value = s.name; $('#sHost').value = s.host; $('#sUser').value = s.username;
+  $('#sPort').value = s.port; $('#sTags').value = s.tags; $('#sNotes').value = s.notes;
+  $('#srvModalTitle').textContent = id ? 'Edit ' + s.name : 'Add server';
+  $('#sAdvanced').open = s.username !== 'fleetctl' || s.port != 22;
+  $('#srvModalErr').classList.add('d-none');
+  modal('serverModal').show();
+  setTimeout(() => (s.host ? $('#sName') : $('#sHost')).focus(), 300);
+}
+async function saveServer() {
+  const body = { name: $('#sName').value.trim(), host: $('#sHost').value.trim(), username: $('#sUser').value.trim() || 'fleetctl',
+                 port: +$('#sPort').value || 22, tags: $('#sTags').value, notes: $('#sNotes').value };
+  try {
+    const id = $('#sId').value;
+    id ? await api('PUT', `/api/servers/${id}`, body) : await api('POST', '/api/servers', body);
+    modal('serverModal').hide(); toast('success', `Saved ${body.name}. Now click Test on its row.`); loadServers();
+  } catch (e) { $('#srvModalErr').textContent = e.message; $('#srvModalErr').classList.remove('d-none'); }
+}
+async function deleteServer(id) {
+  const s = SERVERS.find(x => x.id === id);
+  if (!await confirmBox({ title: `Delete ${s.name}?`, body: 'Its job history is kept.', ok: 'Delete', danger: true })) return;
+  await api('DELETE', `/api/servers/${id}`); selected.delete(id); loadServers();
+}
+async function resetKey(id) {
+  const s = SERVERS.find(x => x.id === id);
+  if (!await confirmBox({ title: `Reset host key for ${s.name}?`, ok: 'Reset key', danger: true,
+      body: 'Only do this if the server was rebuilt or reinstalled. The next Test will trust whatever key it presents.' })) return;
+  await api('POST', `/api/servers/${id}/reset-key`); loadServers();
+}
+
+// ---------------- onboarding snippets
+let PUBKEY = '';
+async function loadPubkey() { PUBKEY = (await api('GET', '/api/pubkey')).trim(); $('#pubkey').textContent = PUBKEY; renderOnboarding(); }
+function renderOnboarding() {
+  const host = $('#obHost').value.trim() || 'NEW_SERVER_IP';
+  $('#obPaste').value = [
+    `KEY='${PUBKEY}'`,
+    `command -v sudo >/dev/null || { apt-get update -qq && apt-get install -y -qq sudo; }`,
+    `id fleetctl >/dev/null 2>&1 || useradd -m -s /bin/bash fleetctl`,
+    `passwd -l fleetctl >/dev/null`,
+    `install -d -m 700 -o fleetctl -g fleetctl /home/fleetctl/.ssh`,
+    `grep -qxF "$KEY" /home/fleetctl/.ssh/authorized_keys 2>/dev/null || echo "$KEY" >> /home/fleetctl/.ssh/authorized_keys`,
+    `chown fleetctl:fleetctl /home/fleetctl/.ssh/authorized_keys && chmod 600 /home/fleetctl/.ssh/authorized_keys`,
+    `echo 'fleetctl ALL=(ALL) NOPASSWD:ALL' > /etc/sudoers.d/fleetctl && chmod 440 /etc/sudoers.d/fleetctl`,
+    `visudo -cf /etc/sudoers.d/fleetctl && id fleetctl`,
+  ].join('\n');
+  $('#obScp').value = [
+    `scp /opt/fleetctl/bootstrap-debian.sh root@${host}:/root/`,
+    `ssh root@${host} "bash /root/bootstrap-debian.sh '${PUBKEY}' && id fleetctl"`,
+  ].join('\n');
+}
+$('#obHost').oninput = renderOnboarding;
+function prefillFromOnboarding() {
+  openServerModal();
+  const h = $('#obHost').value.trim();
+  $('#sHost').value = h;
+  if (h && !/^\d/.test(h)) $('#sName').value = h.split('.')[0];
+}
+// navigator.clipboard needs https/localhost; this page is plain http over Tailscale, so fall back to execCommand.
+async function copyText(sel, btn) {
+  const el = $(sel), text = el.value; let ok = false;
+  try { if (navigator.clipboard && window.isSecureContext) { await navigator.clipboard.writeText(text); ok = true; } } catch {}
+  if (!ok) { el.focus(); el.select(); try { ok = document.execCommand('copy'); } catch {} el.setSelectionRange(0, 0); el.blur(); }
+  const old = btn.innerHTML; btn.innerHTML = ok ? '<i class="ti ti-check me-1"></i>Copied' : 'Select &amp; Ctrl+C';
+  setTimeout(() => btn.innerHTML = old, 1500);
+}
+
+// ---------------- commands
+async function loadCommands() {
+  COMMANDS = await api('GET', '/api/commands');
+  const cur = $('#cmdPick').value;
+  $('#cmdPick').innerHTML = '<option value="">— custom / ad-hoc —</option>' + COMMANDS.map(c => `<option value="${c.id}">${esc(c.name)}</option>`).join('');
+  if (COMMANDS.some(c => c.id == cur)) $('#cmdPick').value = cur;
+  const active = $('#cId').value;
+  $('#cmdList').innerHTML = COMMANDS.map(c => `<a href="#commands" class="list-group-item list-group-item-action ${c.id == active ? 'active' : ''}" onclick="editCommand(${c.id}); return false;">
+      <div class="fw-medium">${esc(c.name)}</div>
+      <div class="small text-secondary">${c.use_sudo ? '<i class="ti ti-shield me-1"></i>root' : 'user'} · ${c.timeout}s</div></a>`).join('')
+    || '<div class="list-group-item text-secondary">No saved commands.</div>';
+}
+$('#cmdPick').onchange = () => {
+  const c = COMMANDS.find(x => x.id == $('#cmdPick').value);
+  if (c) { $('#script').value = c.script; $('#useSudo').checked = !!c.use_sudo; $('#timeout').value = c.timeout; }
+};
+function editCommand(id) {
+  const c = COMMANDS.find(x => x.id === id) || { id: '', name: '', script: '', use_sudo: 1, timeout: 1800 };
+  $('#cId').value = c.id; $('#cName').value = c.name; $('#cScript').value = c.script;
+  $('#cSudo').checked = !!c.use_sudo; $('#cTimeout').value = c.timeout;
+  $('#cmdFormTitle').textContent = id ? 'Edit command' : 'New command';
+  $('#cDelete').classList.toggle('d-none', !id);
+  loadCommands();
+}
+async function saveCommand() {
+  const body = { name: $('#cName').value.trim(), script: $('#cScript').value, use_sudo: $('#cSudo').checked, timeout: +$('#cTimeout').value || 1800 };
+  try {
+    const id = $('#cId').value;
+    if (id) await api('PUT', `/api/commands/${id}`, body);
+    else $('#cId').value = (await api('POST', '/api/commands', body)).id;
+    toast('success', `Saved "${body.name}"`); $('#cmdFormTitle').textContent = 'Edit command'; $('#cDelete').classList.remove('d-none');
+    loadCommands();
+  } catch (e) { toast('danger', e.message); }
+}
+async function deleteCommand() {
+  if (!await confirmBox({ title: `Delete "${$('#cName').value}"?`, ok: 'Delete', danger: true })) return;
+  await api('DELETE', `/api/commands/${$('#cId').value}`); editCommand(null);
+}
+
+// ---------------- jobs
+async function runJob() {
+  const ids = [...selected], script = $('#script').value.trim();
+  if (!ids.length) return toast('warning', 'Select at least one server.');
+  if (!script) return toast('warning', 'Enter a command.');
+  const c = COMMANDS.find(x => x.id == $('#cmdPick').value);
+  const label = c && c.script.trim() === script ? c.name : 'Ad-hoc: ' + script.split('\n')[0].slice(0, 60);
+  const names = SERVERS.filter(s => selected.has(s.id)).map(s => `<span class="badge bg-secondary-lt me-1 mb-1">${esc(s.name)}</span>`).join('');
+  if (!await confirmBox({ title: `Run on ${ids.length} server${ids.length > 1 ? 's' : ''}?`, ok: 'Run',
+      body: `<div class="mb-2 fw-medium">${esc(label)}</div><div>${names}</div>` })) return;
+  try {
+    const r = await api('POST', '/api/jobs', { server_ids: ids, script, label, use_sudo: $('#useSudo').checked, timeout: +$('#timeout').value || 1800 });
+    watchJob(r.id, '#jobView'); $('#jobView').scrollIntoView({ behavior: 'smooth' });
+  } catch (e) { toast('danger', e.message); }
+}
+const expanded = new Set(), collapsedByUser = new Set();
+async function watchJob(id, target) {
+  clearTimeout(pollTimer);
+  let j; try { j = await api('GET', `/api/jobs/${id}`); } catch (e) { toast('danger', e.message); return; }
+  const counts = j.hosts.reduce((a, h) => (a[h.status] = (a[h.status] || 0) + 1, a), {});
+  const done = j.hosts.filter(h => !['queued', 'running'].includes(h.status)).length, pct = Math.round(100 * done / (j.hosts.length || 1));
+  const el = $(target);
+  const scroll = {}; el.querySelectorAll('pre.out[data-id]').forEach(p => scroll[p.dataset.id] = [p.scrollTop, p.scrollHeight - p.scrollTop - p.clientHeight < 30]);
+  const isOpen = h => !collapsedByUser.has(h.id) && (expanded.has(h.id) || j.hosts.length === 1 || !['ok', 'queued'].includes(h.status));
+  el.innerHTML = `<div class="card">
+    <div class="card-header">
+      <div><h3 class="card-title">Job #${j.id} — ${esc(j.label)}</h3>
+        <div class="card-subtitle">${fmtTime(j.created_at)}${j.created_by ? ' · by ' + esc(j.created_by) : ''} · ${fmtDur(j.created_at, j.finished_at)} ·
+          ${Object.entries(counts).map(([k, v]) => `${v} ${k}`).join(', ')}</div></div>
+      <div class="card-actions">${badge(j.status)}</div>
+    </div>
+    ${j.status === 'running' ? `<div class="progress progress-sm rounded-0"><div class="progress-bar" style="width:${pct}%"></div></div>` : ''}
+    <div class="card-body">
+      ${j.hosts.map(h => `<div class="card card-sm mb-2 host-card ${isOpen(h) ? '' : 'collapsed'}" data-id="${h.id}">
+        <div class="card-body host-head d-flex align-items-center gap-2" onclick="toggleHost(${h.id}, this.parentElement)">
+          <i class="ti ti-chevron-down chev text-secondary"></i>${badge(h.status)}
+          <span class="fw-medium">${esc(h.server_name)}</span><span class="text-secondary small font-monospace">${esc(h.host)}</span>
+          <span class="ms-auto text-secondary small">${h.exit_code !== null ? 'exit ' + h.exit_code + ' · ' : ''}${fmtDur(h.started_at, h.finished_at)}</span>
+        </div>
+        <div class="host-body px-3 pb-3"><pre class="out" data-id="${h.id}">${esc(h.output) || '<span class="text-secondary">(no output yet)</span>'}</pre></div>
+      </div>`).join('')}
+      <details class="mt-3"><summary class="text-secondary">Script</summary><pre class="out mt-2">${esc(j.script)}</pre></details>
+    </div></div>`;
+  el.querySelectorAll('pre.out[data-id]').forEach(p => { const s = scroll[p.dataset.id]; p.scrollTop = !s || s[1] ? p.scrollHeight : s[0]; });
+  if (j.status === 'running') pollTimer = setTimeout(() => watchJob(id, target), 1500);
+  else { loadServers(); if (target === '#jobView') toast(j.status === 'ok' ? 'success' : 'danger', `Job #${j.id} finished: ${j.status}`); }
+}
+function toggleHost(id, card) {
+  card.classList.toggle('collapsed');
+  if (card.classList.contains('collapsed')) { expanded.delete(id); collapsedByUser.add(id); } else { expanded.add(id); collapsedByUser.delete(id); }
+}
+async function loadHistory() {
+  const jobs = await api('GET', '/api/jobs');
+  $('#jobTable').innerHTML = jobs.map(j => `<tr class="clickable" onclick="watchJob(${j.id}, '#historyJobView'); document.getElementById('historyJobView').scrollIntoView({behavior:'smooth'})">
+    <td class="text-secondary">${j.id}</td><td class="fw-medium">${esc(j.label)}</td><td class="text-secondary">${esc(j.created_by || '—')}</td>
+    <td class="text-secondary" title="${fmtTime(j.created_at)}">${fmtAgo(j.created_at)}</td><td class="text-secondary">${fmtDur(j.created_at, j.finished_at)}</td>
+    <td>${j.ok_count || 0}/${j.hosts} ok</td><td>${badge(j.status)}</td></tr>`).join('')
+    || '<tr><td colspan="7" class="text-secondary text-center py-4">No jobs yet.</td></tr>';
+}
+
+// ---------------- users
+let USERS = [];
+async function loadUsers() {
+  USERS = await api('GET', '/api/users');
+  $('#userTable').innerHTML = USERS.map(u => `<tr>
+    <td><div class="d-flex align-items-center"><span class="avatar avatar-sm bg-primary-lt me-2">${esc(u.username.slice(0, 2).toUpperCase())}</span>
+      <span class="fw-medium">${esc(u.username)}</span>${u.id === ME.id ? '<span class="badge bg-green-lt ms-2">you</span>' : ''}</div></td>
+    <td class="text-secondary">${fmtTime(u.created_at)}</td>
+    <td class="text-secondary" title="${fmtTime(u.last_login)}">${fmtAgo(u.last_login)}</td>
+    <td>${u.active_sessions}</td>
+    <td><div class="btn-list flex-nowrap">${u.id === ME.id
+      ? '<button class="btn btn-sm" onclick="openMyPassword()"><i class="ti ti-key me-1"></i>Change password</button>'
+      : `<button class="btn btn-sm" onclick="openSetPassword(${u.id})"><i class="ti ti-key me-1"></i>Set password</button>
+         <button class="btn btn-sm btn-outline-danger" onclick="deleteUser(${u.id})"><i class="ti ti-trash"></i></button>`}</div></td></tr>`).join('');
+}
+function pwDialog({ title, needUser, needCurrent, onSave }) {
+  $('#pwTitle').textContent = title;
+  $('#pwUserWrap').classList.toggle('d-none', !needUser); $('#pwCurrentWrap').classList.toggle('d-none', !needCurrent);
+  ['#pwUser', '#pwCurrent', '#pwNew', '#pwConfirm'].forEach(k => $(k).value = '');
+  $('#pwErr').classList.add('d-none');
+  $('#pwSave').onclick = async () => {
+    const err = m => { $('#pwErr').textContent = m; $('#pwErr').classList.remove('d-none'); };
+    if ($('#pwNew').value.length < 8) return err('Password must be at least 8 characters.');
+    if ($('#pwNew').value !== $('#pwConfirm').value) return err('The two new passwords do not match.');
+    try { await onSave(); modal('pwModal').hide(); } catch (e) { err(e.message); }
+  };
+  modal('pwModal').show();
+  setTimeout(() => (needUser ? $('#pwUser') : needCurrent ? $('#pwCurrent') : $('#pwNew')).focus(), 300);
+}
+function openMyPassword() {
+  pwDialog({ title: 'Change your password', needCurrent: true, onSave: async () => {
+    await api('POST', '/api/me/password', { current_password: $('#pwCurrent').value, new_password: $('#pwNew').value });
+    toast('success', 'Password changed. Other sessions were signed out.');
+  } });
+}
+function openUserModal() {
+  pwDialog({ title: 'Add user', needUser: true, onSave: async () => {
+    await api('POST', '/api/users', { username: $('#pwUser').value.trim(), password: $('#pwNew').value });
+    toast('success', `Added ${$('#pwUser').value.trim()}`); loadUsers();
+  } });
+}
+function openSetPassword(id) {
+  const u = USERS.find(x => x.id === id);
+  pwDialog({ title: `Set password for ${u.username}`, onSave: async () => {
+    await api('PUT', `/api/users/${id}/password`, { password: $('#pwNew').value });
+    toast('success', `Password set for ${u.username}. Their sessions were signed out.`); loadUsers();
+  } });
+}
+async function deleteUser(id) {
+  const u = USERS.find(x => x.id === id);
+  if (!await confirmBox({ title: `Delete ${u.username}?`, body: 'They will be signed out immediately.', ok: 'Delete', danger: true })) return;
+  try { await api('DELETE', `/api/users/${id}`); loadUsers(); } catch (e) { toast('danger', e.message); }
+}
+
+// ---------------- boot
+applyThemeIcon();
+(async () => {
+  await loadMe();
+  route();
+  loadServers(); loadCommands(); loadPubkey(); editCommand(null);
+})();
+</script>
+</body>
+</html>

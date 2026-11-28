@@ -1,0 +1,89 @@
+# fleetctl
+
+A small web console for running update commands on your servers over Tailscale.
+
+- **Control server:** Rocky Linux. It runs the web UI and connects out over SSH.
+- **Managed servers:** Debian (phone systems). They need only an SSH user and a key, with no agent installed.
+- The UI listens only on the control server's Tailscale IP. Tailscale handles encryption and who can reach it. A sign-in page with named user accounts protects the UI itself.
+
+## 1. Install on the Rocky control server
+
+The control server must already be on your tailnet (`tailscale up`).
+
+```bash
+# copy this folder to the Rocky box (scp/git), then:
+cd fleetctl
+sudo bash install-rocky.sh
+```
+
+The script prints the URL (`http://<tailscale-ip>:8080`), an admin password, and the public key that goes on each Debian server.
+
+## 2. Onboard each Debian server
+
+The Debian server must already be on your tailnet. Copy `bootstrap-debian.sh` to it and run:
+
+```bash
+sudo bash bootstrap-debian.sh 'ssh-ed25519 AAAA...fleetctl@yourbox'
+```
+
+This creates a `fleetctl` user that logs in with the key only and has passwordless sudo.
+
+Next, open the **Servers** tab in the UI. Add the server using its Tailscale IP or MagicDNS name, with user `fleetctl`, then click **Test**. The test:
+- trusts the server's SSH host key (trust-on-first-use). Any later key change is refused until you click **Reset key**.
+- checks that sudo works and records the OS version.
+
+Give servers **tags** such as `pbx` or `client-acme`. On the Run tab, clicking a tag selects every server that has it.
+
+## 3. Run updates
+
+On the **Run** tab:
+1. Pick the target servers.
+2. Pick a saved command, or type any bash.
+3. Click **Run**.
+
+Output streams live for each server. Up to 10 servers run in parallel, and you can change that with `FLEETCTL_PARALLEL`. Every run is saved under **History**.
+
+Built-in commands (edit them on the **Commands** tab):
+
+| Command | What it does |
+|---|---|
+| Check: active calls | FreeSWITCH call and registration counts |
+| Check: pending updates / reboot required | Lists upgradable packages and flags any pending reboot |
+| apt: update & upgrade | Non-interactive upgrade that keeps existing config files. **Stops if calls are active.** |
+| FusionPBX: upgrade | `git pull` + `upgrade.php` in /var/www/fusionpbx. **Stops if calls are active.** |
+| Versions | FreeSWITCH version and FusionPBX / FS PBX git revision |
+| Health | Uptime, disk and memory |
+| Reboot (in 1 minute) | `shutdown -r +1` |
+
+Every script runs with `DEBIAN_FRONTEND=noninteractive` and `NEEDRESTART_MODE=l`. The second setting means apt only *lists* services that need a restart, so it won't restart FreeSWITCH in the middle of calls.
+
+## Operations
+
+```bash
+systemctl status fleetctl
+journalctl -u fleetctl -f
+sudo nano /etc/fleetctl.env && sudo systemctl restart fleetctl   # change port / parallelism / session length
+```
+
+- Data (SQLite database and SSH key) is in `/opt/fleetctl/data`. Back up this folder.
+- To upgrade fleetctl, copy the new files over and run `install-rocky.sh` again. Your settings and data are kept.
+
+## Users and sign-in
+
+- Sign in at `http://<tailscale-ip>:8080`. The first account is created from `FLEETCTL_USER` / `FLEETCTL_PASSWORD` in `/etc/fleetctl.env` the first time the service starts. After that the env password is no longer used, so change your password in the UI (avatar menu > **Change password**).
+- Add, remove and reset other accounts on the **Users** page. Every user has full access.
+- Sessions last 12 hours and are extended while you're active. Set `FLEETCTL_SESSION_HOURS` to change that. Changing a password signs that user out everywhere else.
+- After 5 failed sign-ins from one address within 5 minutes, further attempts are refused for a few minutes.
+- History records which user ran each job.
+- **Locked out?** On the command server, stop the service, delete the users so the env account is recreated, and start it again:
+  ```bash
+  sudo systemctl stop fleetctl
+  sudo /opt/fleetctl/venv/bin/python -c "import sqlite3; c=sqlite3.connect('/opt/fleetctl/data/fleetctl.db'); c.executescript('DELETE FROM sessions; DELETE FROM users;')"
+  sudo systemctl start fleetctl     # recreates the user from /etc/fleetctl.env
+  ```
+
+## Security notes
+
+- Whoever can log into this UI has root on every managed server, so keep the password strong.
+- Tighten Tailscale ACLs so only your devices can reach port 8080 on the control box, and only the control box can reach port 22 on the managed servers.
+- For stricter access, swap the `NOPASSWD:ALL` sudoers line for a list of specific commands. Your saved scripts then have to stay within that list.
