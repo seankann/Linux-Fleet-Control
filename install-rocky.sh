@@ -142,5 +142,5 @@ else
   echo "Sign in with your existing fleetctl user (manage users on the Users page)"
 fi
 echo
-echo "Public key to put on each Debian server:"
+echo "Public key to put on each managed server:"
 cat "$APP/data/id_ed25519.pub"

@@ -3,7 +3,7 @@
 A small web console for running update commands on your servers over Tailscale.
 
 - **Control server:** Rocky Linux. It runs the web UI and connects out over SSH.
-- **Managed servers:** Debian (phone systems). They need only an SSH user and a key, with no agent installed.
+- **Managed servers:** any common Linux distro (Debian/Ubuntu, Rocky/RHEL/Alma/Fedora, openSUSE/SLES). They need only an SSH user and a key, with no agent installed. The built-in update commands use `apt`, so they're for Debian/Ubuntu servers.
 - The UI listens only on the control server's Tailscale IP. Tailscale handles encryption and who can reach it. A sign-in page with named user accounts protects the UI itself.
 
 ## 1. Install on the Rocky control server
@@ -16,17 +16,17 @@ cd fleetctl
 sudo bash install-rocky.sh
 ```
 
-The script prints the URL (`http://<tailscale-ip>`), an admin password, and the public key that goes on each Debian server.
+The script prints the URL (`http://<tailscale-ip>`), an admin password, and the public key that goes on each managed server.
 
-## 2. Onboard each Debian server
+## 2. Onboard each managed server
 
-The Debian server must already be on your tailnet. Copy `bootstrap-debian.sh` to it and run:
+The server must already be on your tailnet. The easiest way is the **Servers** tab: it shows a snippet with the control server's key filled in, which you paste into the new server's terminal as root. Or copy `bootstrap-linux.sh` to it and run:
 
 ```bash
-sudo bash bootstrap-debian.sh 'ssh-ed25519 AAAA...fleetctl@yourbox'
+sudo bash bootstrap-linux.sh 'ssh-ed25519 AAAA...fleetctl@yourbox'
 ```
 
-This creates a `fleetctl` user that logs in with the key only and has passwordless sudo.
+Either way works on Debian/Ubuntu, Rocky/RHEL/Alma/Fedora and openSUSE/SLES. It creates a `fleetctl` user that logs in with the key only and has passwordless sudo.
 
 Next, open the **Servers** tab in the UI. Add the server using its Tailscale IP or MagicDNS name, with user `fleetctl`, then click **Test**. The test:
 - trusts the server's SSH host key (trust-on-first-use). Any later key change is refused until you click **Reset key**.

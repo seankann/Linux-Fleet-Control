@@ -1,7 +1,7 @@
 """
 fleetctl - a small web UI for running update commands on your servers over Tailscale (SSH).
 
-Runs on the control box (Rocky Linux). Targets (Debian) need only an SSH user + this app's public key.
+Runs on the control box (Rocky Linux). Targets (any common Linux distro) need only an SSH user + this app's public key.
 """
 import asyncio
 import hashlib
@@ -509,7 +509,7 @@ async def test_server(sid: int):
     except asyncssh.HostKeyNotVerifiable:
         return {"ok": False, "error": "Host key CHANGED since it was trusted. If you rebuilt this server, click Reset key."}
     except asyncssh.PermissionDenied:
-        return {"ok": False, "error": f"Login refused for user '{s['username']}'. bootstrap-debian.sh sets up the user "
+        return {"ok": False, "error": f"Login refused for user '{s['username']}'. The onboarding step sets up the user "
                                       "'fleetctl' - edit the server and set SSH user to fleetctl (or check the key was added)."}
     except (OSError, asyncssh.Error, RuntimeError, asyncio.TimeoutError) as e:
         return {"ok": False, "error": f"{type(e).__name__}: {e}"}

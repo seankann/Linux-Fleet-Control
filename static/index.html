@@ -147,7 +147,7 @@
           </div>
           <div class="col-12">
             <div class="card">
-              <div class="card-header"><h3 class="card-title"><i class="ti ti-rocket me-2"></i>Onboarding a new Debian server</h3></div>
+              <div class="card-header"><h3 class="card-title"><i class="ti ti-rocket me-2"></i>Onboarding a new Linux server</h3></div>
               <div class="card-body">
                 <ol class="steps-list ps-3 mb-0">
                   <li>On the new server, run <code>tailscale ip -4</code> and enter its address:
@@ -478,12 +478,13 @@ async function loadPubkey() { PUBKEY = (await api('GET', '/api/pubkey')).trim();
 function renderOnboarding() {
   $('#obPaste').value = [
     `KEY='${PUBKEY}'`,
-    `command -v sudo >/dev/null || { apt-get update -qq && apt-get install -y -qq sudo; }`,
+    `command -v sudo >/dev/null || { if command -v apt-get >/dev/null; then apt-get update -qq && apt-get install -y -qq sudo; elif command -v dnf >/dev/null; then dnf install -y -q sudo; elif command -v yum >/dev/null; then yum install -y -q sudo; elif command -v zypper >/dev/null; then zypper -n -q install sudo; fi; }`,
     `id fleetctl >/dev/null 2>&1 || useradd -m -s /bin/bash fleetctl`,
     `passwd -l fleetctl >/dev/null`,
     `install -d -m 700 -o fleetctl -g fleetctl /home/fleetctl/.ssh`,
     `grep -qxF "$KEY" /home/fleetctl/.ssh/authorized_keys 2>/dev/null || echo "$KEY" >> /home/fleetctl/.ssh/authorized_keys`,
     `chown fleetctl:fleetctl /home/fleetctl/.ssh/authorized_keys && chmod 600 /home/fleetctl/.ssh/authorized_keys`,
+    `command -v restorecon >/dev/null && restorecon -R /home/fleetctl/.ssh`,
     `echo 'fleetctl ALL=(ALL) NOPASSWD:ALL' > /etc/sudoers.d/fleetctl && chmod 440 /etc/sudoers.d/fleetctl`,
     `visudo -cf /etc/sudoers.d/fleetctl && id fleetctl`,
   ].join('\n');
