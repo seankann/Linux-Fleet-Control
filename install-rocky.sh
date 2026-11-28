@@ -24,13 +24,15 @@ fi
 
 echo "==> Creating service user and files"
 id fleetctl >/dev/null 2>&1 || useradd --system --home-dir "$APP" --shell /sbin/nologin fleetctl
-usermod --home "$APP" fleetctl
+systemctl stop fleetctl 2>/dev/null || true   # restarted at the end; also needed for usermod and the data move
+if [ "$(getent passwd fleetctl | cut -d: -f6)" != "$APP" ]; then
+  usermod --home "$APP" fleetctl
+fi
 mkdir -p "$APP/data" "$APP/static"
 
 # Move the database and SSH key over from an earlier /opt/fleetctl install.
 if [ -d "$OLD_APP/data" ] && [ ! -f "$APP/data/fleetctl.db" ]; then
   echo "==> Moving data from $OLD_APP/data to $APP/data"
-  systemctl stop fleetctl 2>/dev/null || true
   cp -a "$OLD_APP/data/." "$APP/data/"
 fi
 [ -f "$ENV" ] && sed -i -e "s|^FLEETCTL_DATA=.*|FLEETCTL_DATA=$APP/data|" \
