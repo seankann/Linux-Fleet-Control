@@ -3,7 +3,8 @@
 set -euo pipefail
 [ "$EUID" -eq 0 ] || { echo "Run as root (sudo bash install-rocky.sh)"; exit 1; }
 
-APP=/opt/fleetctl
+APP=/var/www/html/fleetctrl
+OLD_APP=/opt/fleetctl   # earlier installs lived here; data is moved over below
 ENV=/etc/fleetctl.env
 SRC="$(cd "$(dirname "$0")" && pwd)"
 
@@ -12,7 +13,7 @@ TS_IP="$(tailscale ip -4 2>/dev/null | head -n1 || true)"
 [ -n "$TS_IP" ] || { echo "Tailscale is not up (no 100.x address). Run 'tailscale up' first."; exit 1; }
 
 echo "==> Installing packages"
-dnf install -y python3 openssh-clients openssl
+dnf install -y python3 openssh-clients openssl policycoreutils-python-utils
 # Rocky 10 ships Python 3.12; Rocky 9 ships 3.9, so install 3.11 alongside it there.
 if python3 -c 'import sys; sys.exit(sys.version_info < (3, 10))'; then
   PY=python3
@@ -23,7 +24,16 @@ fi
 
 echo "==> Creating service user and files"
 id fleetctl >/dev/null 2>&1 || useradd --system --home-dir "$APP" --shell /sbin/nologin fleetctl
+usermod --home "$APP" fleetctl
 mkdir -p "$APP/data" "$APP/static"
+
+# Move the database and SSH key over from an earlier /opt/fleetctl install.
+if [ -d "$OLD_APP/data" ] && [ ! -f "$APP/data/fleetctl.db" ]; then
+  echo "==> Moving data from $OLD_APP/data to $APP/data"
+  systemctl stop fleetctl 2>/dev/null || true
+  cp -a "$OLD_APP/data/." "$APP/data/"
+fi
+[ -f "$ENV" ] && sed -i "s|^FLEETCTL_DATA=.*|FLEETCTL_DATA=$APP/data|" "$ENV"
 install -m 644 "$SRC/app.py" "$SRC/requirements.txt" "$APP/"
 rm -rf "$APP/static" && cp -r "$SRC/static" "$APP/static"   # pages + vendored Tabler (no CDN)
 install -m 755 "$SRC/bootstrap-debian.sh" "$APP/"   # for the UI's "scp from the command server" option
@@ -37,7 +47,18 @@ if [ ! -f "$APP/data/id_ed25519" ]; then
   ssh-keygen -q -t ed25519 -N "" -C "fleetctl@$(hostname -s)" -f "$APP/data/id_ed25519"
 fi
 chown -R fleetctl:fleetctl "$APP"
-chmod 700 "$APP/data"; chmod 600 "$APP/data/id_ed25519"
+# $APP sits in the web root: keep it unreadable to the web server (apache/nginx) so the
+# SSH key and database can never be served, even if a web server is running.
+chmod 750 "$APP"; chmod 700 "$APP/data"; chmod 600 "$APP/data/id_ed25519"
+
+# Files under /var/www/html get the httpd_sys_content_t label, which systemd may not
+# be allowed to execute. Label the venv's binaries as normal executables.
+if command -v selinuxenabled >/dev/null && selinuxenabled; then
+  echo "==> Setting SELinux labels"
+  semanage fcontext -a -t bin_t "$APP/venv/bin(/.*)?" 2>/dev/null \
+    || semanage fcontext -m -t bin_t "$APP/venv/bin(/.*)?"
+  restorecon -R "$APP"
+fi
 
 if [ ! -f "$ENV" ]; then
   PASS="$(openssl rand -base64 18 | tr -d '/+=')"

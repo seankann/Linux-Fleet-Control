@@ -65,8 +65,9 @@ journalctl -u fleetctl -f
 sudo nano /etc/fleetctl.env && sudo systemctl restart fleetctl   # change port / parallelism / session length
 ```
 
-- Data (SQLite database and SSH key) is in `/opt/fleetctl/data`. Back up this folder.
-- To upgrade fleetctl, copy the new files over and run `install-rocky.sh` again. Your settings and data are kept.
+- fleetctl is installed in `/var/www/html/fleetctrl`. Data (SQLite database and SSH key) is in `/var/www/html/fleetctrl/data`. Back up this folder.
+- The folder is readable only by the `fleetctl` user, so a web server running on the same machine can't serve the key or database. Don't loosen those permissions.
+- To upgrade fleetctl, copy the new files over and run `install-rocky.sh` again. Your settings and data are kept. An older install in `/opt/fleetctl` has its data copied to the new location automatically. Once the new install works, you can delete `/opt/fleetctl`.
 
 ## Users and sign-in
 
@@ -78,7 +79,7 @@ sudo nano /etc/fleetctl.env && sudo systemctl restart fleetctl   # change port /
 - **Locked out?** On the command server, stop the service, delete the users so the env account is recreated, and start it again:
   ```bash
   sudo systemctl stop fleetctl
-  sudo /opt/fleetctl/venv/bin/python -c "import sqlite3; c=sqlite3.connect('/opt/fleetctl/data/fleetctl.db'); c.executescript('DELETE FROM sessions; DELETE FROM users;')"
+  sudo /var/www/html/fleetctrl/venv/bin/python -c "import sqlite3; c=sqlite3.connect('/var/www/html/fleetctrl/data/fleetctl.db'); c.executescript('DELETE FROM sessions; DELETE FROM users;')"
   sudo systemctl start fleetctl     # recreates the user from /etc/fleetctl.env
   ```
 

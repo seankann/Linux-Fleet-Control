@@ -505,7 +505,7 @@ function renderOnboarding() {
     `visudo -cf /etc/sudoers.d/fleetctl && id fleetctl`,
   ].join('\n');
   $('#obScp').value = [
-    `scp /opt/fleetctl/bootstrap-debian.sh root@${host}:/root/`,
+    `scp /var/www/html/fleetctrl/bootstrap-debian.sh root@${host}:/root/`,
     `ssh root@${host} "bash /root/bootstrap-debian.sh '${PUBKEY}' && id fleetctl"`,
   ].join('\n');
 }
