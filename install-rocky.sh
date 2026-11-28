@@ -37,7 +37,6 @@ fi
                         -e "s|^FLEETCTL_PORT=8080$|FLEETCTL_PORT=80|" "$ENV"
 install -m 644 "$SRC/app.py" "$SRC/requirements.txt" "$APP/"
 rm -rf "$APP/static" && cp -r "$SRC/static" "$APP/static"   # pages + vendored Tabler (no CDN)
-install -m 755 "$SRC/bootstrap-debian.sh" "$APP/"   # for the UI's "scp from the command server" option
 
 [ -d "$APP/venv" ] || "$PY" -m venv "$APP/venv"
 "$APP/venv/bin/pip" install --quiet --upgrade pip

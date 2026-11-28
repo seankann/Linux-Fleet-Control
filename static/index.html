@@ -152,29 +152,13 @@
                 <ol class="steps-list ps-3 mb-0">
                   <li>On the new server, run <code>tailscale ip -4</code> and enter its address:
                     <input id="obHost" class="form-control mt-2" style="max-width: 360px" placeholder="100.x.y.z or tailscale name"></li>
-                  <li>Set the server up once, using <b>either</b> option:
-                    <div class="row row-cards mt-1">
-                      <div class="col-xl-7">
-                        <div class="card card-sm">
-                          <div class="card-header">
-                            <h4 class="card-title">Option A — paste into the new server's terminal (as root)</h4>
-                            <div class="card-actions"><button class="btn btn-sm" onclick="copyText('#obPaste', this)"><i class="ti ti-copy me-1"></i>Copy</button></div>
-                          </div>
-                          <div class="card-body p-2"><textarea id="obPaste" class="form-control snippet" readonly rows="10"></textarea></div>
-                        </div>
+                  <li>Set the server up once:
+                    <div class="card card-sm mt-1">
+                      <div class="card-header">
+                        <h4 class="card-title">Paste into the new server's terminal (as root)</h4>
+                        <div class="card-actions"><button class="btn btn-sm" onclick="copyText('#obPaste', this)"><i class="ti ti-copy me-1"></i>Copy</button></div>
                       </div>
-                      <div class="col-xl-5">
-                        <div class="card card-sm">
-                          <div class="card-header">
-                            <h4 class="card-title">Option B — run on the command server (as root)</h4>
-                            <div class="card-actions"><button class="btn btn-sm" onclick="copyText('#obScp', this)"><i class="ti ti-copy me-1"></i>Copy</button></div>
-                          </div>
-                          <div class="card-body p-2">
-                            <textarea id="obScp" class="form-control snippet" readonly rows="4"></textarea>
-                            <div class="text-secondary small mt-2">Copies <code>bootstrap-debian.sh</code> over and runs it. Needs root SSH from the command server to the new server (you'll be asked for its password).</div>
-                          </div>
-                        </div>
-                      </div>
+                      <div class="card-body p-2"><textarea id="obPaste" class="form-control snippet" readonly rows="10"></textarea></div>
                     </div>
                     <div class="text-secondary small mt-2">Success ends with a line starting <code>uid=…(fleetctl)</code>.</div></li>
                   <li>Add it: <button class="btn btn-sm btn-primary ms-1" onclick="prefillFromOnboarding()"><i class="ti ti-plus me-1"></i>Add server with this address</button></li>
@@ -492,7 +476,6 @@ async function resetKey(id) {
 let PUBKEY = '';
 async function loadPubkey() { PUBKEY = (await api('GET', '/api/pubkey')).trim(); $('#pubkey').textContent = PUBKEY; renderOnboarding(); }
 function renderOnboarding() {
-  const host = $('#obHost').value.trim() || 'NEW_SERVER_IP';
   $('#obPaste').value = [
     `KEY='${PUBKEY}'`,
     `command -v sudo >/dev/null || { apt-get update -qq && apt-get install -y -qq sudo; }`,
@@ -504,12 +487,7 @@ function renderOnboarding() {
     `echo 'fleetctl ALL=(ALL) NOPASSWD:ALL' > /etc/sudoers.d/fleetctl && chmod 440 /etc/sudoers.d/fleetctl`,
     `visudo -cf /etc/sudoers.d/fleetctl && id fleetctl`,
   ].join('\n');
-  $('#obScp').value = [
-    `scp /var/www/html/fleetctrl/bootstrap-debian.sh root@${host}:/root/`,
-    `ssh root@${host} "bash /root/bootstrap-debian.sh '${PUBKEY}' && id fleetctl"`,
-  ].join('\n');
 }
-$('#obHost').oninput = renderOnboarding;
 function prefillFromOnboarding() {
   openServerModal();
   const h = $('#obHost').value.trim();
