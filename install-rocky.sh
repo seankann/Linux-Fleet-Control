@@ -33,7 +33,8 @@ if [ -d "$OLD_APP/data" ] && [ ! -f "$APP/data/fleetctl.db" ]; then
   systemctl stop fleetctl 2>/dev/null || true
   cp -a "$OLD_APP/data/." "$APP/data/"
 fi
-[ -f "$ENV" ] && sed -i "s|^FLEETCTL_DATA=.*|FLEETCTL_DATA=$APP/data|" "$ENV"
+[ -f "$ENV" ] && sed -i -e "s|^FLEETCTL_DATA=.*|FLEETCTL_DATA=$APP/data|" \
+                        -e "s|^FLEETCTL_PORT=8080$|FLEETCTL_PORT=80|" "$ENV"
 install -m 644 "$SRC/app.py" "$SRC/requirements.txt" "$APP/"
 rm -rf "$APP/static" && cp -r "$SRC/static" "$APP/static"   # pages + vendored Tabler (no CDN)
 install -m 755 "$SRC/bootstrap-debian.sh" "$APP/"   # for the UI's "scp from the command server" option
@@ -66,7 +67,7 @@ if [ ! -f "$ENV" ]; then
 FLEETCTL_USER=admin
 FLEETCTL_PASSWORD=$PASS
 FLEETCTL_BIND=$TS_IP
-FLEETCTL_PORT=8080
+FLEETCTL_PORT=80
 FLEETCTL_PARALLEL=10
 FLEETCTL_DATA=$APP/data
 EOF
@@ -93,13 +94,16 @@ ProtectSystem=strict
 ProtectHome=yes
 ReadWritePaths=$APP/data
 PrivateTmp=yes
+# Lets the unprivileged fleetctl user listen on port 80 (ports below 1024 normally need root).
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
 
 [Install]
 WantedBy=multi-user.target
 EOF
 
 if systemctl is-active --quiet firewalld; then
-  echo "==> Opening port 8080 on the tailscale0 interface only"
+  echo "==> Opening port 80 on the tailscale0 interface only"
   OLDZONE="$(firewall-cmd --get-zone-of-interface=tailscale0 2>/dev/null || firewall-cmd --get-default-zone)"
   if [ "$OLDZONE" != "tailscale" ]; then
     # Give tailscale0 its own zone, carrying over what it allowed before (ssh, cockpit, ...) so nothing loses access.
@@ -111,8 +115,18 @@ if systemctl is-active --quiet firewalld; then
     firewall-cmd --permanent --zone=tailscale --add-service=ssh >/dev/null
     firewall-cmd --permanent --zone=tailscale --change-interface=tailscale0 >/dev/null
   fi
-  firewall-cmd --permanent --zone=tailscale --add-port=8080/tcp >/dev/null
+  firewall-cmd --permanent --zone=tailscale --remove-port=8080/tcp >/dev/null 2>&1 || true   # from older installs
+  firewall-cmd --permanent --zone=tailscale --add-service=http >/dev/null
   firewall-cmd --reload >/dev/null
+fi
+
+# Port 80 must be free. A web server (httpd/nginx) listening on all addresses would block fleetctl.
+systemctl stop fleetctl 2>/dev/null || true
+if ss -Hltn 'sport = :80' | grep -q .; then
+  echo "Port 80 is already in use on this machine:"
+  ss -Hltnp 'sport = :80'
+  echo "Stop or reconfigure that service (e.g. 'systemctl disable --now httpd'), then run this script again."
+  exit 1
 fi
 
 systemctl daemon-reload
@@ -120,7 +134,7 @@ systemctl enable --now fleetctl
 systemctl restart fleetctl
 
 echo
-echo "fleetctl is running:  http://$TS_IP:8080   (reachable only from your tailnet)"
+echo "fleetctl is running:  http://$TS_IP   (reachable only from your tailnet)"
 if [ -n "${NEW_PASS:-}" ]; then
   echo "First login:  admin / $NEW_PASS   (change it in the UI: avatar menu > Change password)"
 else

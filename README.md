@@ -16,7 +16,7 @@ cd fleetctl
 sudo bash install-rocky.sh
 ```
 
-The script prints the URL (`http://<tailscale-ip>:8080`), an admin password, and the public key that goes on each Debian server.
+The script prints the URL (`http://<tailscale-ip>`), an admin password, and the public key that goes on each Debian server.
 
 ## 2. Onboard each Debian server
 
@@ -71,7 +71,7 @@ sudo nano /etc/fleetctl.env && sudo systemctl restart fleetctl   # change port /
 
 ## Users and sign-in
 
-- Sign in at `http://<tailscale-ip>:8080`. The first account is created from `FLEETCTL_USER` / `FLEETCTL_PASSWORD` in `/etc/fleetctl.env` the first time the service starts. After that the env password is no longer used, so change your password in the UI (avatar menu > **Change password**).
+- Sign in at `http://<tailscale-ip>`. The first account is created from `FLEETCTL_USER` / `FLEETCTL_PASSWORD` in `/etc/fleetctl.env` the first time the service starts. After that the env password is no longer used, so change your password in the UI (avatar menu > **Change password**).
 - Add, remove and reset other accounts on the **Users** page. Every user has full access.
 - Sessions last 12 hours and are extended while you're active. Set `FLEETCTL_SESSION_HOURS` to change that. Changing a password signs that user out everywhere else.
 - After 5 failed sign-ins from one address within 5 minutes, further attempts are refused for a few minutes.
@@ -86,5 +86,5 @@ sudo nano /etc/fleetctl.env && sudo systemctl restart fleetctl   # change port /
 ## Security notes
 
 - Whoever can log into this UI has root on every managed server, so keep the password strong.
-- Tighten Tailscale ACLs so only your devices can reach port 8080 on the control box, and only the control box can reach port 22 on the managed servers.
+- Tighten Tailscale ACLs so only your devices can reach port 80 on the control box, and only the control box can reach port 22 on the managed servers.
 - For stricter access, swap the `NOPASSWD:ALL` sudoers line for a list of specific commands. Your saved scripts then have to stay within that list.

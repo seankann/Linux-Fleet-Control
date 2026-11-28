@@ -34,7 +34,7 @@ SESSION_TTL = int(os.environ.get("FLEETCTL_SESSION_HOURS", "12")) * 3600
 LOGIN_MAX_FAILS = 5          # per IP ...
 LOGIN_FAIL_WINDOW = 300      # ... per 5 minutes
 BIND = os.environ.get("FLEETCTL_BIND", "127.0.0.1")
-PORT = int(os.environ.get("FLEETCTL_PORT", "8080"))
+PORT = int(os.environ.get("FLEETCTL_PORT", "80"))
 MAX_PARALLEL = int(os.environ.get("FLEETCTL_PARALLEL", "10"))
 CONNECT_TIMEOUT = 15
 
