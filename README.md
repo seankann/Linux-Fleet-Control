@@ -209,3 +209,7 @@ The SMTP password is stored in the database, in the `data` folder that only the 
 - Tighten Tailscale ACLs so only your devices can reach port 80 on the control server, and only the control server can reach port 22 on the managed servers.
 - With public web access on, the sign-in page is reachable by anyone on the internet. It's protected by the password, the two-factor code, and limits on failed attempts both per address (in fleetctl) and per second (in nginx). nginx refuses HTTPS for any name other than your domain, so scanners hitting the bare IP get nothing.
 - For stricter access, swap the `NOPASSWD:ALL` sudoers line for a list of specific commands. Your saved scripts then have to stay within that list.
+
+## License
+
+Apache License 2.0. See [LICENSE](LICENSE).
