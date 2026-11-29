@@ -73,6 +73,7 @@ sudo nano /etc/fleetctl.env && sudo systemctl restart fleetctl   # change port /
 
 - Sign in at `http://<tailscale-ip>`. The first account is created from `FLEETCTL_USER` / `FLEETCTL_PASSWORD` in `/etc/fleetctl.env` the first time the service starts. After that the env password is no longer used, so change your password in the UI (avatar menu > **Change password**).
 - Add, remove and reset other accounts on the **Users** page. Every user has full access.
+- **Invite by email** sends someone a link to pick their own username and password. The link works once and expires after 72 hours. They need to be on the tailnet to open it. If email isn't set up, or sending fails, the page shows the link so you can send it yourself. Pending invites can be resent (which makes the old link stop working) or revoked.
 - Sessions last 12 hours and are extended while you're active. Set `FLEETCTL_SESSION_HOURS` to change that. Changing a password signs that user out everywhere else.
 - After 5 failed sign-ins from one address within 5 minutes, further attempts are refused for a few minutes.
 - History records which user ran each job.
@@ -82,6 +83,19 @@ sudo nano /etc/fleetctl.env && sudo systemctl restart fleetctl   # change port /
   sudo /var/www/html/fleetctrl/venv/bin/python -c "import sqlite3; c=sqlite3.connect('/var/www/html/fleetctrl/data/fleetctl.db'); c.executescript('DELETE FROM sessions; DELETE FROM users;')"
   sudo systemctl start fleetctl     # recreates the user from /etc/fleetctl.env
   ```
+
+## Email and alerts
+
+Set up email on the **Settings** page. Enter your SMTP server, port, encryption (STARTTLS, SSL/TLS or none), login and From address, then click **Save & send test** to check it works. Invites and alerts both use these settings.
+
+Alerts go to the addresses under **Send alerts to**. You can turn each kind on or off:
+- **A server goes offline.** fleetctl pings every server once a minute (`FLEETCTL_PING_INTERVAL`). An alert is sent after a set number of missed checks in a row (2 by default), so one dropped ping doesn't send an email. You get one email per outage, and servers that go down at the same time share one email.
+- **A server comes back online**, after it was reported offline.
+- **A job fails** on any server. The email includes the end of the failed servers' output.
+
+Set **fleetctl address** to this server's Tailscale address, such as `http://100.x.y.z`. It's used for links in invites and alerts.
+
+The SMTP password is stored in the database, in the `data` folder that only the `fleetctl` user can read. It's never sent back to the browser.
 
 ## Security notes
 

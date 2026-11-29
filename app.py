@@ -6,15 +6,22 @@ Runs on the control box (Rocky Linux). Targets (any common Linux distro) need on
 import asyncio
 import hashlib
 import hmac
+import json
 import os
+import re
 import secrets
 import shlex
+import smtplib
 import socket
 import sqlite3
+import ssl
 import struct
 import time
 from collections import defaultdict, deque
+from email.message import EmailMessage
+from email.utils import formataddr, formatdate, make_msgid
 from pathlib import Path
+from typing import Literal
 from urllib.parse import urlsplit
 
 import asyncssh
@@ -125,9 +132,15 @@ def init_db():
     CREATE TABLE IF NOT EXISTS sessions (
         token_hash TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
         created_at REAL, expires_at REAL NOT NULL, ip TEXT);
+    CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS invites (
+        id INTEGER PRIMARY KEY, token_hash TEXT NOT NULL UNIQUE, email TEXT NOT NULL,
+        invited_by TEXT, created_at REAL, expires_at REAL NOT NULL, accepted_at REAL);
     """)
     if "created_by" not in [r[1] for r in db.execute("PRAGMA table_info(jobs)")]:
         db.execute("ALTER TABLE jobs ADD COLUMN created_by TEXT")
+    if "email" not in [r[1] for r in db.execute("PRAGMA table_info(users)")]:
+        db.execute("ALTER TABLE users ADD COLUMN email TEXT")
     db.execute("DELETE FROM sessions WHERE expires_at < ?", (time.time(),))
     if db.execute("SELECT COUNT(*) FROM users").fetchone()[0] == 0:
         if len(ADMIN_PASS) < 8:
@@ -174,6 +187,111 @@ async def connect(server: dict):
         client_keys=[str(KEY_PATH)], known_hosts=([key], [], []),
         connect_timeout=CONNECT_TIMEOUT, agent_path=None,
     )
+
+
+# ---------------------------------------------------------------- settings + email
+
+SMTP_DEFAULT = {"host": "", "port": 587, "security": "starttls", "username": "", "password": "",
+                "from_addr": "", "from_name": "fleetctl"}
+ALERTS_DEFAULT = {"recipients": "", "on_offline": True, "on_online": True, "on_job_failed": True,
+                  "offline_after": 2}
+EMAIL_RE = re.compile(r"^[^@\s,;<>]+@[^@\s,;<>]+\.[^@\s,;<>]+$")
+INVITE_TTL = 72 * 3600
+
+
+def get_setting(key: str, default):
+    r = row("SELECT value FROM settings WHERE key=?", key)
+    val = json.loads(r["value"]) if r else None
+    return {**default, **val} if isinstance(default, dict) and isinstance(val, dict) else (val if r else default)
+
+
+def set_setting(key: str, value):
+    execute("INSERT INTO settings(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+            key, json.dumps(value))
+
+
+def parse_emails(text: str) -> list[str]:
+    return [e for e in re.split(r"[\s,;]+", text or "") if e]
+
+
+def smtp_ready(cfg: dict) -> bool:
+    return bool(cfg["host"] and cfg["from_addr"])
+
+
+def _send_sync(cfg: dict, to: list[str], subject: str, body: str):
+    msg = EmailMessage()
+    msg["Subject"] = " ".join(subject.split())          # no CR/LF can reach the header
+    msg["From"] = formataddr((cfg["from_name"] or "fleetctl", cfg["from_addr"]))
+    msg["To"] = ", ".join(to)
+    msg["Date"] = formatdate(localtime=True)
+    msg["Message-ID"] = make_msgid()
+    msg.set_content(body)
+    ctx = ssl.create_default_context()
+    smtp = (smtplib.SMTP_SSL(cfg["host"], cfg["port"], timeout=20, context=ctx) if cfg["security"] == "ssl"
+            else smtplib.SMTP(cfg["host"], cfg["port"], timeout=20))
+    with smtp:
+        if cfg["security"] == "starttls":
+            smtp.starttls(context=ctx)
+        if cfg["username"]:
+            smtp.login(cfg["username"], cfg["password"])
+        smtp.send_message(msg)
+
+
+async def send_email(to: list[str], subject: str, body: str):
+    cfg = get_setting("smtp", SMTP_DEFAULT)
+    if not smtp_ready(cfg):
+        raise RuntimeError("Email isn't set up yet. Add the SMTP settings on the Settings page.")
+    await asyncio.to_thread(_send_sync, cfg, to, subject, body)
+
+
+def app_url() -> str:
+    return (get_setting("app_url", "") or "").rstrip("/")
+
+
+def send_alert(subject: str, body: str):
+    """Fire-and-forget alert to the configured recipients. Failures are logged, never raised."""
+    to = parse_emails(get_setting("alerts", ALERTS_DEFAULT)["recipients"])
+    if not to or not smtp_ready(get_setting("smtp", SMTP_DEFAULT)):
+        return
+    url = app_url()
+    body += f"\n\n--\nfleetctl{'  ' + url if url else ''}\n"
+
+    async def go():
+        try:
+            await send_email(to, subject, body)
+        except Exception as e:
+            print(f"alert email failed: {type(e).__name__}: {e}", flush=True)
+    t = asyncio.create_task(go())
+    TASKS.add(t); t.add_done_callback(TASKS.discard)
+
+
+def alert_servers(kind: str, servers: list[dict], misses: int):
+    names = ", ".join(s["name"] for s in servers)
+    lines = "\n".join(f"  - {s['name']} ({s['host']})" for s in servers)
+    if kind == "offline":
+        n = f"{len(servers)} servers" if len(servers) > 1 else servers[0]["name"]
+        send_alert(f"[fleetctl] OFFLINE: {names}",
+                   f"{n} stopped responding. No reply to ping or on the SSH port for "
+                   f"{misses} checks in a row (about {misses * PING_INTERVAL // 60 or 1} min):\n\n{lines}")
+    else:
+        send_alert(f"[fleetctl] Back online: {names}", f"These servers are responding again:\n\n{lines}")
+
+
+def alert_job_failed(job_id: int):
+    job = row("SELECT * FROM jobs WHERE id=?", job_id)
+    bad = rows("SELECT server_name, host, status, exit_code, output FROM job_hosts "
+               "WHERE job_id=? AND status!='ok' ORDER BY server_name", job_id)
+    total = db.execute("SELECT COUNT(*) FROM job_hosts WHERE job_id=?", (job_id,)).fetchone()[0]
+    parts = []
+    for h in bad:
+        tail = "\n".join("    " + ln for ln in (h["output"] or "").strip().splitlines()[-15:])
+        code = f", exit code {h['exit_code']}" if h["exit_code"] is not None else ""
+        parts.append(f"{h['server_name']} ({h['host']}): {h['status']}{code}\n{tail or '    (no output)'}")
+    url = app_url()
+    send_alert(f"[fleetctl] Job #{job_id} failed on {len(bad)} of {total}: {job['label']}",
+               f"Job #{job_id} \"{job['label']}\", started by {job['created_by'] or '?'}, "
+               f"failed on {len(bad)} of {total} servers.\n\n" + "\n\n".join(parts)
+               + (f"\n\nFull output: {url}/#history" if url else ""))
 
 
 # ---------------------------------------------------------------- online status (ping)
@@ -236,22 +354,42 @@ async def probe(host: str, port: int) -> tuple[bool, float | None, str | None]:
         return False, None, None
 
 
-async def check_server(s: dict):
+async def check_server(s: dict, offline_after: int = 2) -> str | None:
+    """Ping one server and record it. Returns "offline" / "online" when an alert is due, else None.
+    An offline alert needs `offline_after` misses in a row, so one dropped ping doesn't email anyone."""
     async with PING_SEM:
         online, rtt, via = await probe(s["host"], s["port"])
     now = time.time()
     prev = STATUS.get(s["id"])
-    since = prev["since"] if prev and prev["online"] == online and prev.get("host") == s["host"] else now
-    STATUS[s["id"]] = {"online": online, "rtt_ms": rtt, "via": via, "checked": now, "since": since, "host": s["host"]}
+    if prev and prev["host"] != s["host"]:
+        prev = None   # address changed: start fresh
+    since = prev["since"] if prev and prev["online"] == online else now
+    misses = 0 if online else (prev["misses"] if prev else 0) + 1
+    alerted = prev["alerted"] if prev else False
+    event = None
+    if not online and not alerted and misses >= offline_after:
+        alerted, event = True, "offline"
+    elif online and alerted:
+        alerted, event = False, "online"
+    STATUS[s["id"]] = {"online": online, "rtt_ms": rtt, "via": via, "checked": now, "since": since,
+                       "host": s["host"], "misses": misses, "alerted": alerted}
+    return event
 
 
 async def status_loop():
     while True:
         try:
-            servers = rows("SELECT id, host, port FROM servers")
-            await asyncio.gather(*(check_server(s) for s in servers))
+            cfg = get_setting("alerts", ALERTS_DEFAULT)
+            servers = rows("SELECT id, name, host, port FROM servers")
+            events = await asyncio.gather(*(check_server(s, cfg["offline_after"]) for s in servers))
             for sid in set(STATUS) - {s["id"] for s in servers}:   # forget deleted servers
                 STATUS.pop(sid, None)
+            down = [s for s, e in zip(servers, events) if e == "offline"]
+            up = [s for s, e in zip(servers, events) if e == "online"]
+            if down and cfg["on_offline"]:
+                alert_servers("offline", down, cfg["offline_after"])
+            if up and cfg["on_online"]:
+                alert_servers("online", up, 0)
         except Exception as e:   # never let one bad pass kill the loop
             print(f"status check failed: {type(e).__name__}: {e}", flush=True)
         await asyncio.sleep(PING_INTERVAL)
@@ -259,15 +397,24 @@ async def status_loop():
 
 def status_of(sid: int) -> dict | None:
     st = STATUS.get(sid)
-    return {k: v for k, v in st.items() if k != "host"} if st else None
+    return {k: v for k, v in st.items() if k not in ("host", "alerted")} if st else None
 
 
 def check_soon(sid: int):
     """Check one server right away (after add/edit) instead of waiting for the next pass."""
-    s = row("SELECT id, host, port FROM servers WHERE id=?", sid)
-    if s:
-        t = asyncio.create_task(check_server(s))
-        TASKS.add(t); t.add_done_callback(TASKS.discard)
+    s = row("SELECT id, name, host, port FROM servers WHERE id=?", sid)
+    if not s:
+        return
+
+    async def go():
+        cfg = get_setting("alerts", ALERTS_DEFAULT)
+        event = await check_server(s, cfg["offline_after"])
+        if event == "offline" and cfg["on_offline"]:      # this check may be the one that crosses the threshold
+            alert_servers("offline", [s], cfg["offline_after"])
+        elif event == "online" and cfg["on_online"]:
+            alert_servers("online", [s], 0)
+    t = asyncio.create_task(go())
+    TASKS.add(t); t.add_done_callback(TASKS.discard)
 
 
 async def run_on_host(jh_id: int, server: dict, script: str, use_sudo: bool, timeout: int):
@@ -311,6 +458,8 @@ async def run_job(job_id: int, targets: list[tuple[int, dict]], script: str, use
     await asyncio.gather(*(run_on_host(jh, s, script, use_sudo, timeout) for jh, s in targets))
     bad = db.execute("SELECT COUNT(*) FROM job_hosts WHERE job_id=? AND status!='ok'", (job_id,)).fetchone()[0]
     execute("UPDATE jobs SET status=?, finished_at=? WHERE id=?", "failed" if bad else "ok", time.time(), job_id)
+    if bad and get_setting("alerts", ALERTS_DEFAULT)["on_job_failed"]:
+        alert_job_failed(job_id)
 
 
 # ---------------------------------------------------------------- api
@@ -364,12 +513,16 @@ def client_ip(request: Request) -> str:
     return request.client.host if request.client else "?"
 
 
-def require_user(request: Request) -> dict:
+def same_origin(request: Request):
     # Cookie is SameSite=Strict; also reject state-changing requests whose Origin is another site.
     if request.method not in ("GET", "HEAD"):
         origin = request.headers.get("origin")
         if origin and urlsplit(origin).netloc != request.headers.get("host"):
             raise HTTPException(403, "Cross-origin request refused")
+
+
+def require_user(request: Request) -> dict:
+    same_origin(request)
     u = session_user(request)
     if not u:
         raise HTTPException(401, "Not logged in")
@@ -440,6 +593,48 @@ class PasswordSetIn(BaseModel):
     password: str = Field(min_length=8)
 
 
+class SmtpIn(BaseModel):
+    host: str = ""
+    port: int = Field(587, ge=1, le=65535)
+    security: Literal["starttls", "ssl", "none"] = "starttls"
+    username: str = ""
+    password: str | None = None      # None = keep the saved password
+    from_addr: str = ""
+    from_name: str = "fleetctl"
+
+
+class AlertsIn(BaseModel):
+    recipients: str = ""
+    on_offline: bool = True
+    on_online: bool = True
+    on_job_failed: bool = True
+    offline_after: int = Field(2, ge=1, le=60)
+
+
+class SettingsIn(BaseModel):
+    smtp: SmtpIn
+    alerts: AlertsIn
+    app_url: str = ""
+
+
+class TestEmailIn(BaseModel):
+    to: str
+
+
+class InviteIn(BaseModel):
+    email: str
+
+
+class InviteTokenIn(BaseModel):
+    token: str
+
+
+class InviteAcceptIn(BaseModel):
+    token: str
+    username: str = Field(min_length=2, max_length=64, pattern=r"^[A-Za-z0-9._@-]+$")
+    password: str = Field(min_length=8)
+
+
 NO_CACHE = {"Cache-Control": "no-store"}
 
 
@@ -456,6 +651,44 @@ async def login_page(request: Request):
     if session_user(request):
         return RedirectResponse("/", status_code=303)
     return FileResponse(BASE / "static" / "login.html", headers=NO_CACHE)
+
+
+@app.get("/invite", include_in_schema=False)
+async def invite_page():
+    # The token travels in the URL fragment (#...), so it never reaches server logs.
+    return FileResponse(BASE / "static" / "invite.html", headers=NO_CACHE)
+
+
+# ---- invite acceptance (public: the invitee has no account yet; the 256-bit token is the credential)
+def valid_invite(token: str) -> dict:
+    inv = row("SELECT * FROM invites WHERE token_hash=? AND accepted_at IS NULL AND expires_at > ?",
+              _token_hash(token), time.time())
+    if not inv:
+        raise HTTPException(404, "This invite link is invalid, has expired, or was already used. "
+                                 "Ask for a new invite.")
+    return inv
+
+
+@app.post("/api/invite/check")
+async def invite_check(body: InviteTokenIn, request: Request):
+    same_origin(request)
+    inv = valid_invite(body.token)
+    suggested = re.sub(r"[^A-Za-z0-9._-]", "", inv["email"].split("@")[0])[:64]
+    return {"email": inv["email"], "invited_by": inv["invited_by"], "username": suggested}
+
+
+@app.post("/api/invite/accept")
+async def invite_accept(body: InviteAcceptIn, request: Request, response: Response):
+    same_origin(request)
+    inv = valid_invite(body.token)
+    if row("SELECT id FROM users WHERE username=?", body.username):
+        raise HTTPException(400, "That username is taken. Pick another one.")
+    now = time.time()
+    uid = execute("INSERT INTO users(username, pw_hash, email, created_at, last_login) VALUES (?,?,?,?,?)",
+                  body.username, hash_password(body.password), inv["email"], now, now)
+    execute("UPDATE invites SET accepted_at=? WHERE id=?", now, inv["id"])
+    create_session(response, request, uid)
+    return {"ok": True}
 
 
 # ---- auth endpoints (public)
@@ -491,7 +724,8 @@ async def logout(request: Request, response: Response):
 # ---- current user / user management (any logged-in user is an admin)
 @api.get("/me")
 async def me(user: dict = Depends(require_user)):
-    return {"id": user["id"], "username": user["username"]}
+    u = row("SELECT email FROM users WHERE id=?", user["id"]) or {}
+    return {"id": user["id"], "username": user["username"], "email": u.get("email")}
 
 
 @api.post("/me/password")
@@ -508,7 +742,7 @@ async def change_my_password(body: PasswordChangeIn, request: Request, response:
 
 @api.get("/users")
 async def list_users():
-    return rows("""SELECT u.id, u.username, u.created_at, u.last_login,
+    return rows("""SELECT u.id, u.username, u.email, u.created_at, u.last_login,
                    (SELECT COUNT(*) FROM sessions s WHERE s.user_id=u.id AND s.expires_at > ?) AS active_sessions
                    FROM users u ORDER BY u.username""", time.time())
 
@@ -536,6 +770,104 @@ async def delete_user(uid: int, user: dict = Depends(require_user)):
         raise HTTPException(400, "You can't delete your own account")
     execute("DELETE FROM sessions WHERE user_id=?", uid)
     execute("DELETE FROM users WHERE id=?", uid)
+    return {"ok": True}
+
+
+# invites
+async def email_invite(request: Request, inv_id: int, inviter: str) -> dict:
+    """Give the invite a fresh token + expiry and email it. The link is always returned so it can be
+    copied by hand when email isn't set up or sending fails."""
+    token = secrets.token_urlsafe(32)
+    execute("UPDATE invites SET token_hash=?, expires_at=?, invited_by=? WHERE id=?",
+            _token_hash(token), time.time() + INVITE_TTL, inviter, inv_id)
+    inv = row("SELECT email FROM invites WHERE id=?", inv_id)
+    link = f"{app_url() or str(request.base_url).rstrip('/')}/invite#{token}"
+    try:
+        await send_email([inv["email"]], f"{inviter} invited you to fleetctl",
+                         f"{inviter} invited you to fleetctl, the server update console.\n\n"
+                         f"Set up your account here:\n{link}\n\n"
+                         f"The link works once and expires in {INVITE_TTL // 3600} hours.\n"
+                         "fleetctl is only reachable on the Tailscale network, so you need to be "
+                         "connected to the tailnet to open it.\n")
+        return {"id": inv_id, "link": link, "emailed": True}
+    except Exception as e:
+        return {"id": inv_id, "link": link, "emailed": False, "error": f"{type(e).__name__}: {e}"}
+
+
+@api.get("/invites")
+async def list_invites():
+    return rows("SELECT id, email, invited_by, created_at, expires_at FROM invites "
+                "WHERE accepted_at IS NULL ORDER BY created_at DESC")
+
+
+@api.post("/invites")
+async def create_invite(body: InviteIn, request: Request, user: dict = Depends(require_user)):
+    email = body.email.strip()
+    if not EMAIL_RE.match(email):
+        raise HTTPException(400, "That doesn't look like an email address")
+    if row("SELECT id FROM users WHERE email=? COLLATE NOCASE", email):
+        raise HTTPException(400, "A user with that email already exists")
+    execute("DELETE FROM invites WHERE email=? COLLATE NOCASE AND accepted_at IS NULL", email)
+    inv_id = execute("INSERT INTO invites(token_hash, email, invited_by, created_at, expires_at) VALUES (?,?,?,?,?)",
+                     secrets.token_hex(32), email, user["username"], time.time(), 0)   # real token set below
+    return await email_invite(request, inv_id, user["username"])
+
+
+@api.post("/invites/{iid}/resend")
+async def resend_invite(iid: int, request: Request, user: dict = Depends(require_user)):
+    if not row("SELECT id FROM invites WHERE id=? AND accepted_at IS NULL", iid):
+        raise HTTPException(404, "Invite not found")
+    return await email_invite(request, iid, user["username"])
+
+
+@api.delete("/invites/{iid}")
+async def revoke_invite(iid: int):
+    execute("DELETE FROM invites WHERE id=? AND accepted_at IS NULL", iid)
+    return {"ok": True}
+
+
+# settings
+@api.get("/settings")
+async def get_settings():
+    smtp = get_setting("smtp", SMTP_DEFAULT)
+    smtp["password_set"] = bool(smtp.pop("password"))     # never send the password back
+    return {"smtp": smtp, "alerts": get_setting("alerts", ALERTS_DEFAULT), "app_url": app_url()}
+
+
+@api.put("/settings")
+async def save_settings(body: SettingsIn):
+    smtp = body.smtp.model_dump()
+    for k in ("host", "username", "from_addr", "from_name"):
+        smtp[k] = smtp[k].strip()
+    if smtp["from_addr"] and not EMAIL_RE.match(smtp["from_addr"]):
+        raise HTTPException(400, "The From address doesn't look like an email address")
+    if smtp["password"] is None:
+        smtp["password"] = get_setting("smtp", SMTP_DEFAULT)["password"]
+    bad = [e for e in parse_emails(body.alerts.recipients) if not EMAIL_RE.match(e)]
+    if bad:
+        raise HTTPException(400, f"Not a valid email address: {', '.join(bad)}")
+    url = body.app_url.strip().rstrip("/")
+    if url and urlsplit(url).scheme not in ("http", "https"):
+        raise HTTPException(400, "The fleetctl address must start with http:// or https://")
+    alerts = body.alerts.model_dump()
+    alerts["recipients"] = ", ".join(parse_emails(alerts["recipients"]))
+    set_setting("smtp", smtp)
+    set_setting("alerts", alerts)
+    set_setting("app_url", url)
+    return {"ok": True}
+
+
+@api.post("/settings/test-email")
+async def test_email(body: TestEmailIn, user: dict = Depends(require_user)):
+    to = body.to.strip()
+    if not EMAIL_RE.match(to):
+        raise HTTPException(400, "That doesn't look like an email address")
+    try:
+        await send_email([to], "fleetctl test email",
+                         f"This is a test email from fleetctl, sent by {user['username']}.\n"
+                         "If you're reading this, the SMTP settings work.\n")
+    except Exception as e:
+        raise HTTPException(400, f"Sending failed: {type(e).__name__}: {e}")
     return {"ok": True}
 
 

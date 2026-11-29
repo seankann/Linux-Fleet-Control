@@ -56,6 +56,7 @@
           <li class="nav-item" data-nav="commands"><a class="nav-link" href="#commands"><i class="ti ti-terminal-2 me-2"></i>Commands</a></li>
           <li class="nav-item" data-nav="history"><a class="nav-link" href="#history"><i class="ti ti-history me-2"></i>History</a></li>
           <li class="nav-item" data-nav="users"><a class="nav-link" href="#users"><i class="ti ti-users me-2"></i>Users</a></li>
+          <li class="nav-item" data-nav="settings"><a class="nav-link" href="#settings"><i class="ti ti-settings me-2"></i>Settings</a></li>
         </ul>
       </div>
     </div>
@@ -235,19 +236,98 @@
     <section data-page="users">
       <div class="page-header d-print-none"><div class="container-xl"><div class="row align-items-center">
         <div class="col"><div class="page-pretitle">Access</div><h2 class="page-title">Users</h2></div>
-        <div class="col-auto"><button class="btn btn-primary" onclick="openUserModal()"><i class="ti ti-user-plus me-2"></i>Add user</button></div>
+        <div class="col-auto"><div class="btn-list">
+          <button class="btn btn-primary" onclick="openInviteModal()"><i class="ti ti-mail-forward me-2"></i>Invite by email</button>
+          <button class="btn" onclick="openUserModal()"><i class="ti ti-user-plus me-2"></i>Add user</button>
+        </div></div>
       </div></div></div>
       <div class="page-body"><div class="container-xl">
+        <div class="card mb-3 d-none" id="inviteCard">
+          <div class="card-header"><h3 class="card-title"><i class="ti ti-mail-fast me-2"></i>Pending invites</h3></div>
+          <div class="table-responsive">
+            <table class="table table-vcenter card-table">
+              <thead><tr><th>Email</th><th>Invited by</th><th>Sent</th><th>Expires</th><th class="w-1"></th></tr></thead>
+              <tbody id="inviteTable"></tbody>
+            </table>
+          </div>
+        </div>
         <div class="card">
           <div class="table-responsive">
             <table class="table table-vcenter card-table">
-              <thead><tr><th>Username</th><th>Created</th><th>Last sign-in</th><th>Active sessions</th><th class="w-1"></th></tr></thead>
+              <thead><tr><th>Username</th><th>Email</th><th>Created</th><th>Last sign-in</th><th>Active sessions</th><th class="w-1"></th></tr></thead>
               <tbody id="userTable"></tbody>
             </table>
           </div>
           <div class="card-footer text-secondary small"><i class="ti ti-shield-lock me-1"></i>Every user has full access, which means root on every managed server. Only add people who should have that.</div>
         </div>
       </div></div>
+    </section>
+
+    <!-- ======================= SETTINGS ======================= -->
+    <section data-page="settings">
+      <div class="page-header d-print-none"><div class="container-xl"><div class="row align-items-center">
+        <div class="col"><div class="page-pretitle">Configuration</div><h2 class="page-title">Settings</h2></div>
+        <div class="col-auto"><button class="btn btn-primary" id="setSave" onclick="saveSettings()"><i class="ti ti-device-floppy me-2"></i>Save settings</button></div>
+      </div></div></div>
+      <div class="page-body"><div class="container-xl"><div class="row row-cards">
+        <div class="col-lg-6">
+          <div class="card">
+            <div class="card-header"><h3 class="card-title"><i class="ti ti-mail-cog me-2"></i>Email (SMTP)</h3></div>
+            <div class="card-body">
+              <div class="row g-2 mb-3">
+                <div class="col"><label class="form-label">SMTP server</label><input id="smHost" class="form-control" placeholder="smtp.office365.com" autocomplete="off"></div>
+                <div class="col-3"><label class="form-label">Port</label><input id="smPort" type="number" class="form-control" value="587"></div>
+              </div>
+              <div class="mb-3"><label class="form-label">Encryption</label>
+                <select id="smSec" class="form-select">
+                  <option value="starttls">STARTTLS (usually port 587)</option>
+                  <option value="ssl">SSL/TLS (usually port 465)</option>
+                  <option value="none">None (usually port 25; internal relays only)</option>
+                </select></div>
+              <div class="row g-2 mb-3">
+                <div class="col-md"><label class="form-label">Username</label><input id="smUser" class="form-control" autocomplete="off" placeholder="Leave blank if no login"></div>
+                <div class="col-md"><label class="form-label">Password</label><input id="smPass" type="password" class="form-control" autocomplete="new-password">
+                  <div class="form-hint" id="smPassHint"></div></div>
+              </div>
+              <div class="row g-2">
+                <div class="col-md"><label class="form-label">From address</label><input id="smFrom" class="form-control" placeholder="fleetctl@example.com"></div>
+                <div class="col-md"><label class="form-label">From name</label><input id="smFromName" class="form-control" placeholder="fleetctl"></div>
+              </div>
+            </div>
+            <div class="card-footer">
+              <label class="form-label">Send a test email</label>
+              <div class="input-group">
+                <input id="smTestTo" class="form-control" placeholder="you@example.com">
+                <button class="btn" id="smTestBtn" onclick="testEmail()"><i class="ti ti-send me-1"></i>Save &amp; send test</button>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="col-lg-6">
+          <div class="card mb-3">
+            <div class="card-header"><h3 class="card-title"><i class="ti ti-bell-ringing me-2"></i>Alerts</h3></div>
+            <div class="card-body">
+              <div class="mb-3"><label class="form-label">Send alerts to</label>
+                <textarea id="alTo" class="form-control" rows="2" placeholder="ops@example.com, you@example.com"></textarea>
+                <div class="form-hint">Separate addresses with commas. Leave blank to turn alert emails off.</div></div>
+              <label class="form-label">Email when</label>
+              <label class="form-check"><input class="form-check-input" type="checkbox" id="alOffline">
+                <span class="form-check-label">A server goes offline after
+                  <input id="alAfter" type="number" min="1" max="60" class="form-control form-control-sm d-inline-block mx-1" style="width: 4.5rem"> missed checks in a row</span></label>
+              <div class="form-hint mb-2 ms-4">Checks run once a minute, so 2 means about 2 minutes. This avoids an email for a single dropped ping.</div>
+              <label class="form-check"><input class="form-check-input" type="checkbox" id="alOnline"><span class="form-check-label">A server that was reported offline comes back online</span></label>
+              <label class="form-check mb-0"><input class="form-check-input" type="checkbox" id="alJob"><span class="form-check-label">A job fails on any server (includes the end of its output)</span></label>
+            </div>
+          </div>
+          <div class="card">
+            <div class="card-header"><h3 class="card-title"><i class="ti ti-link me-2"></i>fleetctl address</h3></div>
+            <div class="card-body">
+              <input id="appUrl" class="form-control" placeholder="http://100.x.y.z">
+              <div class="form-hint">Used for links in invites and alerts. People open it from the tailnet, so use this server's Tailscale IP or MagicDNS name.</div>
+            </div>
+          </div>
+        </div>
+      </div></div></div>
     </section>
   </div>
 </div>
@@ -309,6 +389,32 @@
   </div></div>
 </div>
 
+<div class="modal modal-blur fade" id="inviteModal" tabindex="-1">
+  <div class="modal-dialog modal-dialog-centered"><div class="modal-content">
+    <div class="modal-header"><h5 class="modal-title">Invite by email</h5><button type="button" class="btn-close" data-bs-dismiss="modal"></button></div>
+    <div class="modal-body">
+      <div id="invForm">
+        <label class="form-label required">Email address</label>
+        <input id="invEmail" type="email" class="form-control" placeholder="name@example.com" autocomplete="off">
+        <div class="form-hint">They get a link to pick their own username and password. It works once and expires in 72 hours. They'll need to be on the tailnet to open it.</div>
+      </div>
+      <div id="invResult" class="d-none">
+        <div class="alert mb-3" id="invResultMsg"></div>
+        <label class="form-label">Invite link</label>
+        <div class="input-group">
+          <input id="invLink" class="form-control font-monospace small" readonly>
+          <button class="btn" onclick="copyText('#invLink', this)"><i class="ti ti-copy me-1"></i>Copy</button>
+        </div>
+      </div>
+      <div class="alert alert-danger mt-3 mb-0 d-none" id="invErr"></div>
+    </div>
+    <div class="modal-footer">
+      <button class="btn me-auto" data-bs-dismiss="modal" id="invClose">Cancel</button>
+      <button class="btn btn-primary" id="invSend" onclick="sendInvite()"><i class="ti ti-send me-1"></i>Send invite</button>
+    </div>
+  </div></div>
+</div>
+
 <div id="toasts"></div>
 
 <script src="/vendor/tabler/tabler.min.js"></script>
@@ -359,12 +465,12 @@ function confirmBox({ title, body = '', ok = 'Confirm', danger = false }) {
 }
 
 // ---------------- routing (hash based)
-const PAGES = ['run', 'servers', 'commands', 'history', 'users'];
+const PAGES = ['run', 'servers', 'commands', 'history', 'users', 'settings'];
 function route() {
   const page = PAGES.includes(location.hash.slice(1)) ? location.hash.slice(1) : 'run';
   document.querySelectorAll('[data-page]').forEach(s => s.classList.toggle('active', s.dataset.page === page));
   document.querySelectorAll('[data-nav]').forEach(li => li.classList.toggle('active', li.dataset.nav === page));
-  ({ servers: loadServers, commands: loadCommands, history: loadHistory, users: loadUsers })[page]?.();
+  ({ servers: loadServers, commands: loadCommands, history: loadHistory, users: loadUsers, settings: loadSettings })[page]?.();
 }
 window.addEventListener('hashchange', route);
 
@@ -637,6 +743,7 @@ async function loadUsers() {
   $('#userTable').innerHTML = USERS.map(u => `<tr>
     <td><div class="d-flex align-items-center"><span class="avatar avatar-sm bg-primary-lt me-2">${esc(u.username.slice(0, 2).toUpperCase())}</span>
       <span class="fw-medium">${esc(u.username)}</span>${u.id === ME.id ? '<span class="badge bg-green-lt ms-2">you</span>' : ''}</div></td>
+    <td class="text-secondary">${u.email ? esc(u.email) : '—'}</td>
     <td class="text-secondary">${fmtTime(u.created_at)}</td>
     <td class="text-secondary" title="${fmtTime(u.last_login)}">${fmtAgo(u.last_login)}</td>
     <td>${u.active_sessions}</td>
@@ -644,6 +751,102 @@ async function loadUsers() {
       ? '<button class="btn btn-sm" onclick="openMyPassword()"><i class="ti ti-key me-1"></i>Change password</button>'
       : `<button class="btn btn-sm" onclick="openSetPassword(${u.id})"><i class="ti ti-key me-1"></i>Set password</button>
          <button class="btn btn-sm btn-outline-danger" onclick="deleteUser(${u.id})"><i class="ti ti-trash"></i></button>`}</div></td></tr>`).join('');
+  loadInvites();
+}
+
+// ---------------- invites
+let INVITES = [];
+async function loadInvites() {
+  INVITES = await api('GET', '/api/invites');
+  $('#inviteCard').classList.toggle('d-none', !INVITES.length);
+  const now = Date.now() / 1000;
+  $('#inviteTable').innerHTML = INVITES.map(i => `<tr>
+    <td class="fw-medium">${esc(i.email)}</td>
+    <td class="text-secondary">${esc(i.invited_by || '—')}</td>
+    <td class="text-secondary" title="${fmtTime(i.created_at)}">${fmtAgo(i.created_at)}</td>
+    <td>${i.expires_at < now ? '<span class="badge bg-red-lt">expired</span>'
+      : `<span class="text-secondary" title="${fmtTime(i.expires_at)}">in ${Math.max(1, Math.round((i.expires_at - now) / 3600))}h</span>`}</td>
+    <td><div class="btn-list flex-nowrap">
+      <button class="btn btn-sm" onclick="resendInvite(${i.id})"><i class="ti ti-send me-1"></i>Resend</button>
+      <button class="btn btn-sm btn-outline-danger" title="Revoke" onclick="revokeInvite(${i.id})"><i class="ti ti-trash"></i></button>
+    </div></td></tr>`).join('');
+}
+function showInviteResult(r, email) {
+  $('#invForm').classList.add('d-none'); $('#invSend').classList.add('d-none'); $('#invClose').textContent = 'Done';
+  $('#invResult').classList.remove('d-none'); $('#invLink').value = r.link;
+  const m = $('#invResultMsg');
+  m.className = 'alert mb-3 ' + (r.emailed ? 'alert-success' : 'alert-warning');
+  m.textContent = r.emailed ? `Invite emailed to ${email}. You can also copy the link below.`
+    : `The invite was created but the email wasn't sent (${r.error}). Copy the link and send it to ${email} yourself.`;
+  loadInvites();
+}
+function openInviteModal() {
+  $('#invEmail').value = ''; $('#invErr').classList.add('d-none');
+  $('#invForm').classList.remove('d-none'); $('#invResult').classList.add('d-none');
+  $('#invSend').classList.remove('d-none'); $('#invClose').textContent = 'Cancel';
+  modal('inviteModal').show(); setTimeout(() => $('#invEmail').focus(), 300);
+}
+async function sendInvite() {
+  const email = $('#invEmail').value.trim(), btn = $('#invSend');
+  btn.classList.add('btn-loading'); btn.disabled = true; $('#invErr').classList.add('d-none');
+  try { showInviteResult(await api('POST', '/api/invites', { email }), email); }
+  catch (e) { $('#invErr').textContent = e.message; $('#invErr').classList.remove('d-none'); }
+  btn.classList.remove('btn-loading'); btn.disabled = false;
+}
+async function resendInvite(id) {
+  const i = INVITES.find(x => x.id === id);
+  try {
+    const r = await api('POST', `/api/invites/${id}/resend`);
+    if (r.emailed) { toast('success', `Sent a new invite link to ${i.email}. The old link no longer works.`); loadInvites(); }
+    else { openInviteModal(); showInviteResult(r, i.email); }
+  } catch (e) { toast('danger', e.message); }
+}
+async function revokeInvite(id) {
+  const i = INVITES.find(x => x.id === id);
+  if (!await confirmBox({ title: `Revoke the invite for ${i.email}?`, body: 'The link they were sent will stop working.', ok: 'Revoke', danger: true })) return;
+  try { await api('DELETE', `/api/invites/${id}`); loadInvites(); } catch (e) { toast('danger', e.message); }
+}
+
+// ---------------- settings
+async function loadSettings() {
+  const s = await api('GET', '/api/settings');
+  $('#smHost').value = s.smtp.host; $('#smPort').value = s.smtp.port; $('#smSec').value = s.smtp.security;
+  $('#smUser').value = s.smtp.username; $('#smPass').value = '';
+  $('#smPass').placeholder = s.smtp.password_set ? '••••••••' : '';
+  $('#smPassHint').textContent = s.smtp.password_set ? 'Saved. Leave blank to keep it.' : '';
+  $('#smFrom').value = s.smtp.from_addr; $('#smFromName').value = s.smtp.from_name;
+  $('#alTo').value = s.alerts.recipients; $('#alAfter').value = s.alerts.offline_after;
+  $('#alOffline').checked = s.alerts.on_offline; $('#alOnline').checked = s.alerts.on_online; $('#alJob').checked = s.alerts.on_job_failed;
+  $('#appUrl').value = s.app_url || location.origin;
+  if (!$('#smTestTo').value) $('#smTestTo').value = ME.email || s.alerts.recipients.split(',')[0].trim();
+}
+// Suggest the usual port when the encryption changes, unless a custom port was typed.
+$('#smSec').onchange = () => { if (['587', '465', '25', ''].includes($('#smPort').value)) $('#smPort').value = { starttls: 587, ssl: 465, none: 25 }[$('#smSec').value]; };
+async function saveSettings(quiet) {
+  const btn = $('#setSave'); btn.classList.add('btn-loading'); btn.disabled = true;
+  try {
+    await api('PUT', '/api/settings', {
+      smtp: { host: $('#smHost').value, port: +$('#smPort').value || 587, security: $('#smSec').value, username: $('#smUser').value,
+              password: $('#smPass').value ? $('#smPass').value : null, from_addr: $('#smFrom').value, from_name: $('#smFromName').value },
+      alerts: { recipients: $('#alTo').value, offline_after: +$('#alAfter').value || 2,
+                on_offline: $('#alOffline').checked, on_online: $('#alOnline').checked, on_job_failed: $('#alJob').checked },
+      app_url: $('#appUrl').value,
+    });
+    if (!quiet) toast('success', 'Settings saved.');
+    await loadSettings();
+    return true;
+  } catch (e) { toast('danger', e.message, 12000); return false; }
+  finally { btn.classList.remove('btn-loading'); btn.disabled = false; }
+}
+async function testEmail() {
+  const btn = $('#smTestBtn'); btn.classList.add('btn-loading'); btn.disabled = true;
+  try {
+    if (await saveSettings(true)) {
+      await api('POST', '/api/settings/test-email', { to: $('#smTestTo').value });
+      toast('success', `Settings saved and a test email was sent to ${$('#smTestTo').value}.`);
+    }
+  } catch (e) { toast('danger', e.message, 15000); }
+  btn.classList.remove('btn-loading'); btn.disabled = false;
 }
 function pwDialog({ title, needUser, needCurrent, onSave }) {
   $('#pwTitle').textContent = title;
