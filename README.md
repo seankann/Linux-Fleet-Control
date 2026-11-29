@@ -1,20 +1,43 @@
-# fleetctl
+# Linux Fleet Control (fleetctl)
 
-A small web console for running update commands on your servers over Tailscale.
+A web console for running update and maintenance commands on a fleet of Linux servers, all at once, over Tailscale.
 
-- **Control server:** Rocky Linux 9 or 10. It runs the web UI and connects out to the managed servers over SSH.
-- **Managed servers:** any common Linux distro (Debian/Ubuntu, Rocky/RHEL/Alma/Fedora, openSUSE/SLES). They need only an SSH user and a key, with no agent installed. The built-in update commands use `apt`, so they're for Debian/Ubuntu servers.
-- By default the UI is reachable only on the control server's Tailscale IP. It can also be put on the internet over HTTPS, with a Let's Encrypt certificate that renews itself (see [Public web access](#public-web-access)). Either way, the control server reaches the managed servers only over Tailscale.
-- Sign-in uses named user accounts, a password and a code from an authenticator app (two-factor sign-in, required for everyone).
+You pick servers, pick a command (or type any bash), and fleetctl runs it on all of them over SSH, streaming each server's output live. It also watches whether each server is up, emails alerts, and keeps a history of every job.
+
+- **Control server:** one Rocky Linux 9 or 10 machine runs fleetctl.
+- **Managed servers:** any common Linux distro (Debian/Ubuntu, Rocky/RHEL/Alma/Fedora, openSUSE/SLES). Nothing is installed on them except a `fleetctl` user with an SSH key.
+- **Built-in commands** are aimed at Debian/Ubuntu phone systems (FreeSWITCH, FusionPBX, FS PBX), but any bash works.
+
+## How it works
+
+```
+                       Tailscale (tailnet)
+  Your browser  ───────────────────────────────▶  Control server (Rocky)
+  (on the tailnet)    http://<tailscale-ip>        fleetctl web UI
+                                                        │
+  Your browser  ── internet ──▶ router ──▶ nginx ───────┘   (only if public web
+  (anywhere)     https://your.domain    Let's Encrypt       access is turned on)
+                                                        │
+                                                        │ SSH, over Tailscale only
+                                                        ▼
+                                            Managed servers (user "fleetctl",
+                                            key login, passwordless sudo)
+```
+
+- fleetctl runs as an unprivileged `fleetctl` user, as a systemd service.
+- It reaches managed servers **only over Tailscale**, using its own SSH key. Each server's host key is trusted the first time you test it, and any later change is refused.
+- The UI is **Tailscale only** by default. It can also be made **public over HTTPS**, with nginx in front and a Let's Encrypt certificate that renews itself. Tailscale access keeps working either way.
+- Everyone signs in with a username, a password and a **two-factor code** from an authenticator app.
+- Data (servers, commands, job history, users, settings) is kept in a SQLite database on the control server.
 
 ## 1. Deploy the control server
 
-### Before you start
+### Requirements
 
-- A Rocky Linux 9 or 10 server, with root access.
-- Tailscale installed and connected on it (`tailscale up`). Check with `tailscale ip -4`, which should print a `100.x.y.z` address.
-- Port 80 free on it. The installer stops and tells you if another program, such as Apache, is using it.
-- An authenticator app on your phone for the first sign-in.
+- A Rocky Linux 9 or 10 server with root access.
+- Tailscale installed and connected (`tailscale up`). `tailscale ip -4` should print a `100.x.y.z` address.
+- Port 80 free. The installer stops and says so if another program, such as Apache, is using it.
+- An authenticator app on your phone (Microsoft Authenticator, Google Authenticator, 1Password, Authy and so on) for the first sign-in.
 
 ### Install
 
@@ -24,42 +47,182 @@ cd Linux-Fleet-Control
 sudo bash install-rocky.sh
 ```
 
-When it finishes, the installer prints three things:
-- the address of the UI, `http://<tailscale-ip>`
+When it finishes, the installer prints:
+- the address of the UI: `http://<tailscale-ip>`
 - the first admin password
-- the control server's public SSH key, which goes on each managed server (the Servers page shows it too)
+- the control server's public SSH key (the Servers page shows it too, so you don't need to copy it now)
 
-### What the installer sets up
+### What gets installed
 
 | What | Where |
 |---|---|
 | The app (Python, in its own virtualenv) | `/var/www/html/fleetctrl` |
-| Database, SSH key and other data | `/var/www/html/fleetctrl/data`, readable only by the `fleetctl` user |
+| Database and the SSH key fleetctl logs in with | `/var/www/html/fleetctrl/data` (readable only by the `fleetctl` user) |
 | Settings | `/etc/fleetctl.env` |
-| The `fleetctl` system service, running as the unprivileged `fleetctl` user | `fleetctl.service` |
-| The root helper that sets up public HTTPS, and the watcher that runs it | `/usr/local/libexec/fleetctl-webaccess`, `fleetctl-webaccess.path` |
-| Firewall: the UI (port 80) is opened on the Tailscale interface only | firewalld zone `tailscale` |
+| The web UI service | `fleetctl.service` |
+| Root helper for public HTTPS, and the watcher that runs it | `/usr/local/libexec/fleetctl-webaccess`, `fleetctl-webaccess.path` |
+| Firewall: the UI is opened on the Tailscale interface only | firewalld zone `tailscale` |
 
-It also generates the SSH key that fleetctl uses to log in to the managed servers, and sets the SELinux labels the service needs. Running it again is safe: your data, users and settings are kept.
+The installer also sets the SELinux labels the service needs. It's safe to run again: your data, users and settings are kept.
 
 ### First sign-in
 
-1. Open `http://<tailscale-ip>` from a device on your tailnet.
+1. From a device on your tailnet, open `http://<tailscale-ip>`.
 2. Sign in as `admin` with the password the installer printed.
-3. Scan the QR code with your authenticator app, then enter the 6-digit code it shows. This sets up two-factor sign-in, which every account needs.
+3. Scan the QR code with your authenticator app and enter the 6-digit code it shows. This turns on two-factor sign-in, which every account needs.
 4. Change the password: avatar menu (top right) > **Change password**.
-5. Optional: set up email under **Settings > SMTP**, alerts under **Settings > Alerts**, and other people's accounts under **Settings > Users**.
+5. Set up what you need under **Settings**: **SMTP** for email, **Alerts**, **Users** to add or invite other people, and **Let's Encrypt** to make the UI public.
 
 ### Installer options
 
 | Command | What it does |
 |---|---|
 | `sudo bash install-rocky.sh` | Install or upgrade. Keeps the current web access mode. |
-| `sudo bash install-rocky.sh --domain fleet.example.com` | Also make the UI public at `https://fleet.example.com` (see [Public web access](#public-web-access)). |
-| `... --domain fleet.example.com --email you@example.com` | The same, and give Let's Encrypt an email address for expiry and problem notices. Optional. |
-| `sudo bash install-rocky.sh --no-domain` | Go back to Tailscale only. |
+| `sudo bash install-rocky.sh --domain fleet.example.com` | Also make the UI public at `https://fleet.example.com`. The same as **Settings > Let's Encrypt**. |
+| `... --domain fleet.example.com --email you@example.com` | The same, with an email for Let's Encrypt's expiry and problem notices. Optional. |
+| `sudo bash install-rocky.sh --no-domain` | Back to Tailscale only. |
 
-The domain and email are saved in `/etc/fleetctl.env`, so later runs keep them without the flags.
+## 2. Add managed servers
+
+Each managed server needs Tailscale installed and connected first.
+
+### From the Servers page
+
+The **Onboarding a new Linux server** panel at the bottom of **Servers** walks you through it:
+
+1. **Address.** On the new server, run `tailscale ip -4` and enter the address in the panel.
+2. **Set it up once.** Click **Copy** and paste the snippet into the new server's terminal as root. The control server's key is already filled in. The snippet:
+   - installs `sudo` if it's missing (with apt, dnf, yum or zypper)
+   - creates a `fleetctl` user that can log in only with the control server's key (password login is locked)
+   - gives that user passwordless sudo
+   - fixes SELinux labels on its `.ssh` folder, on Rocky/RHEL
+
+   It has worked when the last line starts with `uid=…(fleetctl)`.
+3. **Add it.** Click **Add server with this address**, give it a name and, if you like, tags such as `pbx` or `client-acme`, and click **Save**. Leave the SSH user as `fleetctl`.
+4. **Test it.** Click **Test** on its row. You should see *"connected … passwordless sudo OK"*. The first test trusts the server's SSH host key and records its OS version.
+
+Within a few seconds, the **Status** column shows **Online**.
+
+### Without the UI
+
+Copy `bootstrap-linux.sh` from this repository to the new server and run it as root with the control server's public key (shown under **This control server's public key** on the Servers page):
+
+```bash
+sudo bash bootstrap-linux.sh 'ssh-ed25519 AAAA... fleetctl@command-server'
+```
+
+It does the same as the snippet. Then add the server and click **Test** as above.
+
+### Managing servers
+
+Use the menu on each row of the Servers page:
+- **Edit:** change the name, tags, notes, address, SSH user or port. A new address means the host key is trusted again at the next **Test**.
+- **Reset host key:** after you rebuild a server, its SSH host key changes and fleetctl refuses to connect. Reset it, then click **Test**.
+- **Delete:** remove the server from fleetctl. This doesn't touch the server itself. To remove access there too, delete the `fleetctl` user and `/etc/sudoers.d/fleetctl`.
+
+## 3. Day-to-day use
+
+### Run
+
+1. **Pick targets.** Tick servers, filter by name, or click **All**, **None** or a tag to select every server with that tag.
+2. **Pick a command.** Choose a saved command, or type bash in the **Script** box. Editing the script only changes this run, not the saved command.
+3. Choose whether it runs as root (**Run as root (sudo)**, on by default) and set the timeout.
+4. Click **Run on selected**, then confirm.
+
+Each server's output streams live. Up to 10 servers run at once (`FLEETCTL_PARALLEL`). Scripts run with no terminal attached, so anything that asks a question gets no answer: use flags like `-y` or `--no-interaction`.
+
+### Commands
+
+Saved commands live on the **Commands** page, where you can add, edit and delete them. These are the built-in ones, added on first install:
+
+| Command | What it does |
+|---|---|
+| Check: active calls | FreeSWITCH call and registration counts |
+| Check: pending updates / reboot required | Lists upgradable packages and flags a pending reboot (apt) |
+| apt: update & upgrade | Non-interactive upgrade that keeps existing config files. **Stops if calls are active.** |
+| FusionPBX: upgrade | `git pull` and `upgrade.php` in /var/www/fusionpbx. **Stops if calls are active.** |
+| FS PBX: update | `git pull`, `app:update` and migrations in /var/www/fspbx (single servers, not replicated pairs). **Stops if calls are active.** |
+| Versions: FreeSWITCH / FusionPBX | FreeSWITCH version and FusionPBX / FS PBX git revision |
+| Health: uptime / disk / memory | Uptime, disk and memory |
+| Reboot (in 1 minute) | `shutdown -r +1` |
+
+Every script runs with `DEBIAN_FRONTEND=noninteractive` and `NEEDRESTART_MODE=l`, so apt only *lists* services that need a restart and won't restart FreeSWITCH in the middle of calls. The apt-based commands won't work on Rocky/RHEL or SUSE servers. Add your own `dnf` or `zypper` commands for those.
+
+### History
+
+**History** lists every job: who ran it, when, how long it took, and how many servers succeeded. Click a job to see each server's full output. A job that was running when fleetctl restarted is marked **interrupted**.
+
+### Server status
+
+fleetctl pings every server once a minute (`FLEETCTL_PING_INTERVAL`) and shows **Online** or **Offline** in the Servers table, with how long a server has been offline. If a firewall blocks ping, an answering SSH port also counts as online. Hover over a badge for the reply time and when it was last checked.
+
+## 4. Settings
+
+### Users
+
+Under **Settings > Users**. Every user has full access, which means root on every managed server, so only add people who should have that.
+
+- **Invite by email:** the person gets a link to pick their own username and password, then signs in and sets up two-factor. The link works once and expires after 72 hours. If email isn't set up, or sending fails, the page shows the link so you can send it yourself. Pending invites can be resent (the old link stops working) or revoked.
+- **Add user:** create an account with a password yourself. They set up two-factor at their first sign-in.
+- **Set password**, **Reset 2FA** (for a lost or replaced phone) and **Delete** are on each user's row.
+
+### SMTP
+
+Under **Settings > SMTP**. Enter the mail server, port, encryption (STARTTLS, SSL/TLS or none), login and From address, then click **Save & send test**. Invites and alerts both use these settings. The password is stored in the database and is never sent back to the browser. Leave the field blank to keep the saved one.
+
+### Alerts
+
+Under **Settings > Alerts**, enter who gets alert emails and choose which alerts to send:
+- **A server goes offline**, after a set number of missed checks in a row (2 by default, about 2 minutes), so one dropped ping doesn't send an email. You get one email per outage, and servers that go down together share one email.
+- **A server comes back online**, after it was reported offline.
+- **A job fails** on any server. The email includes the end of each failed server's output and a link to History.
+
+### Let's Encrypt (public web access)
+
+Under **Settings > Let's Encrypt** you choose who can reach the UI.
+
+**Tailscale only** is the default. The UI is at `http://<tailscale-ip>`, for devices on your tailnet only.
+
+**Public, with a Let's Encrypt certificate** also makes it reachable from anywhere at `https://<your domain>`:
+
+1. Create a DNS **A record** for the domain pointing at your public IP. **Check DNS** shows what it resolves to now.
+2. On your router, forward TCP ports **80** and **443** to the control server. Let's Encrypt checks the domain over port 80, and renewals use it too.
+3. Enter the domain and, if you want, an email address for Let's Encrypt, then click **Apply**.
+4. Once it shows **Public**, click **Use https://… in invite and alert links**.
+
+The page shows progress while it works, then the certificate's expiry date and a log of the last change.
+- **Renewal:** automatic (`certbot-renew.timer`, about 30 days before expiry), and nginx reloads after each one.
+- **Not ready yet:** if DNS or port forwarding isn't ready, it says so and waits. Click **Apply** again once they are.
+- **Restarts:** fleetctl restarts when you switch modes, so it won't switch while jobs are running.
+- **Plain HTTP:** from the internet, the UI is HTTPS only, and plain HTTP is sent to HTTPS. From Tailscale addresses, `http://<tailscale-ip>` keeps working, because Tailscale already encrypts that traffic.
+
+**Address used in links**, on the same page, is the fleetctl address put in invite and alert emails.
+
+How the page can do this without running as root: fleetctl leaves a small request (just the domain and email) in its data folder. A root systemd watcher (`fleetctl-webaccess.path`) checks both values and applies them with `/usr/local/libexec/fleetctl-webaccess`, a root-owned script fleetctl can't modify.
+
+## 5. Running it
+
+### Services and logs
+
+```bash
+systemctl status fleetctl                        # the web UI
+journalctl -u fleetctl -f                        # its log
+cat /var/lib/fleetctl-webaccess/last-run.log     # last web access (HTTPS) change
+systemctl status nginx certbot-renew.timer       # only when web access is public
+```
+
+### Settings file
+
+Change these in `/etc/fleetctl.env`, then run `sudo systemctl restart fleetctl`:
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `FLEETCTL_PARALLEL` | 10 | How many servers a job runs on at once |
+| `FLEETCTL_SESSION_HOURS` | 12 | How long a sign-in lasts (extended while you're active) |
+| `FLEETCTL_PING_INTERVAL` | 60 | Seconds between online checks |
+| `FLEETCTL_BIND`, `FLEETCTL_PORT` | set automatically | Where fleetctl listens. They follow the web access mode, so don't change them by hand. |
+| `FLEETCTL_DOMAIN`, `FLEETCTL_LE_EMAIL` | empty | Public web access. Change them from **Settings > Let's Encrypt** or with the installer. |
+| `FLEETCTL_USER`, `FLEETCTL_PASSWORD` | set at install | Only used to create the first account, when there are no users |
 
 ### Upgrade
 
@@ -69,146 +232,40 @@ git pull
 sudo bash install-rocky.sh
 ```
 
-The service restarts during the upgrade, so wait until no jobs are running. Back up `/var/www/html/fleetctrl/data` and `/etc/fleetctl.env` first if you want a copy to roll back to.
+Wait until no jobs are running, because the service restarts. Your data, users and settings are kept. An older install in `/opt/fleetctl` has its data copied to the new location automatically, and you can delete `/opt/fleetctl` afterwards.
 
-An older install in `/opt/fleetctl` has its data copied to the new location automatically. Once the new install works, you can delete `/opt/fleetctl`.
+### Backups
 
-### Public web access
+Back up `/var/www/html/fleetctrl/data` (the database and fleetctl's SSH key) and `/etc/fleetctl.env`. Without the SSH key, every managed server would need the new key added. Keep the folder's permissions as they are: only the `fleetctl` user can read it, so a web server can never serve the key or database.
 
-To also reach the UI from the internet at `https://<your domain>`:
+### Troubleshooting
 
-1. Create a DNS A record for the domain that points at your public IP.
-2. On your router, forward TCP ports 80 and 443 to the control server.
-3. In fleetctl, open **Settings > Let's Encrypt**. Choose **Public**, enter the domain and, if you want, an email address for Let's Encrypt (it's used only for expiry and problem notices), then click **Apply**. **Check DNS** shows what the domain resolves to before you apply. Or use `install-rocky.sh --domain` from the command line.
-4. Once it shows **Public**, click **Use https://… in invite and alert links**, so emails link to the public address.
-
-This puts nginx in front of fleetctl, gets the certificate, and turns on automatic renewal (`certbot-renew.timer`), with nginx reloading after each renewal. The Let's Encrypt page shows progress, the certificate's expiry date and a log of the last change. fleetctl restarts while the change is applied, so it isn't allowed while jobs are running.
-
-- If DNS or port forwarding isn't ready yet, the page (or installer) says so and keeps going. The UI still works over Tailscale, and you can click **Apply** again once those are in place.
-- From the internet, the UI is HTTPS only: plain HTTP requests are sent to HTTPS. From Tailscale addresses, `http://<tailscale-ip>` keeps working, because Tailscale already encrypts that traffic.
-- To go back to Tailscale only, choose **Tailscale only** under **Settings > Let's Encrypt**, or run `sudo bash install-rocky.sh --no-domain`.
-
-How the page makes these changes: fleetctl doesn't run as root, so it can't change nginx, certbot or the firewall itself. It leaves a small request (just the domain and email) in its data folder. A root systemd watcher (`fleetctl-webaccess.path`) checks the values and applies them with `/usr/local/libexec/fleetctl-webaccess`, a root-owned script that fleetctl can't modify.
-
-## 2. Add a managed server
-
-The new server must already be on your tailnet (Tailscale installed and `tailscale up`). The control server only ever connects to it over Tailscale.
-
-### From the Servers page (recommended)
-
-The **Onboarding a new Linux server** panel at the bottom of the **Servers** page walks through it:
-
-1. On the new server, run `tailscale ip -4`, and enter that address in the panel.
-2. Click **Copy**, then paste the snippet into the new server's terminal as root. It already contains the control server's public key. It works on Debian/Ubuntu, Rocky/RHEL/Alma/Fedora and openSUSE/SLES, and it:
-   - installs `sudo` if it's missing
-   - creates a `fleetctl` user that can log in only with the control server's key (password login is locked)
-   - gives that user passwordless sudo
-   - fixes the SELinux labels on its `.ssh` folder, on Rocky/RHEL
-
-   It's finished when the last line starts with `uid=…(fleetctl)`.
-3. Click **Add server with this address**. Give it a name and, if you like, tags such as `pbx` or `client-acme`, then click **Save**. Leave the SSH user as `fleetctl`.
-4. Click **Test** on its row. Expect *"connected … passwordless sudo OK"*. The test:
-   - trusts the server's SSH host key (trust on first use). Any later key change is refused until you click **Reset host key** in the row's menu, which is what you'd do after rebuilding a server.
-   - checks that sudo works, and records the OS version.
-
-The **Status** column then shows **Online** or **Offline**. The control server pings every server once a minute; if a firewall blocks ping, an answering SSH port also counts as online. Hover over the badge for details.
-
-### From the command line instead
-
-Copy `bootstrap-linux.sh` from this repository to the new server and run it as root, with the control server's public key (shown at the bottom of the Servers page, under **This control server's public key**):
-
-```bash
-sudo bash bootstrap-linux.sh 'ssh-ed25519 AAAA... fleetctl@command-server'
-```
-
-It does the same as the snippet. Then add the server and click **Test** as in steps 3 and 4 above.
-
-### Tags
-
-On the **Run** page, clicking a tag selects every server that has it. Edit a server (row menu > **Edit**) to change its name, tags, notes, address, SSH user or port. Changing the address makes it trust the host key again at the next **Test**.
-
-## 3. Run updates
-
-On the **Run** page:
-1. Pick the target servers.
-2. Pick a saved command, or type any bash.
-3. Click **Run**.
-
-Output streams live for each server. Up to 10 servers run in parallel, and you can change that with `FLEETCTL_PARALLEL`. Every run is saved under **History**.
-
-Built-in commands (edit them on the **Commands** page):
-
-| Command | What it does |
-|---|---|
-| Check: active calls | FreeSWITCH call and registration counts |
-| Check: pending updates / reboot required | Lists upgradable packages and flags any pending reboot |
-| apt: update & upgrade | Non-interactive upgrade that keeps existing config files. **Stops if calls are active.** |
-| FusionPBX: upgrade | `git pull` + `upgrade.php` in /var/www/fusionpbx. **Stops if calls are active.** |
-| FS PBX: update | `git pull`, `app:update` and migrations in /var/www/fspbx (single server, not replicated pairs). **Stops if calls are active.** |
-| Versions | FreeSWITCH version and FusionPBX / FS PBX git revision |
-| Health | Uptime, disk and memory |
-| Reboot (in 1 minute) | `shutdown -r +1` |
-
-Every script runs with `DEBIAN_FRONTEND=noninteractive` and `NEEDRESTART_MODE=l`. The second setting means apt only *lists* services that need a restart, so it won't restart FreeSWITCH in the middle of calls.
-
-## Operations
-
-```bash
-systemctl status fleetctl
-journalctl -u fleetctl -f
-sudo nano /etc/fleetctl.env && sudo systemctl restart fleetctl   # parallelism, session length, ping interval
-```
-
-| Setting in `/etc/fleetctl.env` | Default | Meaning |
-|---|---|---|
-| `FLEETCTL_PARALLEL` | 10 | How many servers a job runs on at once |
-| `FLEETCTL_SESSION_HOURS` | 12 | How long a sign-in lasts (extended while you're active) |
-| `FLEETCTL_PING_INTERVAL` | 60 | Seconds between online checks |
-| `FLEETCTL_BIND`, `FLEETCTL_PORT` | set by the installer | Where fleetctl listens. Don't change these by hand: they follow the web access mode. |
-| `FLEETCTL_DOMAIN`, `FLEETCTL_LE_EMAIL` | empty | Public web access. Change them from **Settings > Let's Encrypt** or with the installer. |
-
-- Back up `/var/www/html/fleetctrl/data` (the database and the SSH key) and `/etc/fleetctl.env`.
-- The install folder is readable only by the `fleetctl` user, so a web server on the same machine can't serve the key or database. Don't loosen those permissions.
-
-## Users and sign-in
-
-- Sign in at `http://<tailscale-ip>` (or `https://<your domain>`). The first account is created from `FLEETCTL_USER` / `FLEETCTL_PASSWORD` in `/etc/fleetctl.env` the first time the service starts. After that the env password is no longer used, so change your password in the UI (avatar menu > **Change password**).
-- **Two-factor sign-in is required.** The first time each person signs in, they scan a QR code with an authenticator app (Microsoft Authenticator, Google Authenticator, 1Password, Authy and so on). After that, every sign-in asks for the 6-digit code from the app. If someone loses their phone, another user clicks **Reset 2FA** under **Settings > Users**, and they set it up again at their next sign-in.
-- Add, remove and reset other accounts under **Settings > Users**. Every user has full access.
-- **Invite by email** sends someone a link to pick their own username and password, after which they sign in and set up two-factor. The link works once and expires after 72 hours. Unless web access is public, they need to be on the tailnet to open it. If email isn't set up, or sending fails, the page shows the link so you can send it yourself. Pending invites can be resent (which makes the old link stop working) or revoked.
-- Sessions last 12 hours and are extended while you're active. Changing a password signs that user out everywhere else.
-- After 5 failed sign-ins from one address within 5 minutes, further attempts are refused for a few minutes.
-- History records which user ran each job.
-- **Locked out?** On the control server, stop the service, delete the users so the env account is recreated, and start it again:
+- **A server shows Offline:** check that it's on the tailnet (`tailscale status` on the control server).
+- **Test fails with "Login refused":** the setup snippet didn't run, or ran with an old key. Run it again on the server.
+- **Test fails with "Host key CHANGED":** the server was rebuilt, or something is impersonating it. If it was rebuilt, use **Reset host key**, then **Test**.
+- **Locked out of every account:** on the control server, delete all users so the first account is recreated from `/etc/fleetctl.env`:
   ```bash
   sudo systemctl stop fleetctl
   sudo /var/www/html/fleetctrl/venv/bin/python -c "import sqlite3; c=sqlite3.connect('/var/www/html/fleetctrl/data/fleetctl.db'); c.executescript('DELETE FROM sessions; DELETE FROM users;')"
-  sudo systemctl start fleetctl     # recreates the user from /etc/fleetctl.env
+  sudo systemctl start fleetctl
   ```
-- **Lost your phone, and there's nobody else to reset your two-factor?** On the control server, clear it for your user (replace `admin` with your username). You'll scan a new QR code at your next sign-in:
+- **Lost your phone, and nobody else can reset your two-factor:** clear it on the control server (replace `admin` with your username). You'll scan a new QR code at your next sign-in:
   ```bash
   sudo /var/www/html/fleetctrl/venv/bin/python -c "import sqlite3; c=sqlite3.connect('/var/www/html/fleetctrl/data/fleetctl.db'); c.execute(\"UPDATE users SET totp_secret=NULL, totp_enabled=0, totp_last=NULL WHERE username='admin'\"); c.commit()"
   ```
+- **Let's Encrypt says it can't reach the server:** check the DNS record points at your public IP and the router forwards ports 80 and 443 to the control server, then click **Apply** again.
 
-## Email and alerts
+## Security
 
-Set up email under **Settings > SMTP**. Enter your SMTP server, port, encryption (STARTTLS, SSL/TLS or none), login and From address, then click **Save & send test** to check it works. Invites and alerts both use these settings.
-
-Under **Settings > Alerts**, alerts go to the addresses in **Send alerts to**. You can turn each kind on or off:
-- **A server goes offline.** An alert is sent after a set number of missed checks in a row (2 by default, about 2 minutes), so one dropped ping doesn't send an email. You get one email per outage, and servers that go down at the same time share one email.
-- **A server comes back online**, after it was reported offline.
-- **A job fails** on any server. The email includes the end of the failed servers' output.
-
-Links in invite and alert emails use **Address used in links**, under **Settings > Let's Encrypt**. Set it to the public `https://` address if web access is public, otherwise to this server's Tailscale address, such as `http://100.x.y.z`.
-
-The SMTP password is stored in the database, in the `data` folder that only the `fleetctl` user can read. It's never sent back to the browser.
-
-## Security notes
-
-- Whoever can sign in to this UI has root on every managed server, so keep passwords strong and only add people who should have that.
-- Tighten Tailscale ACLs so only your devices can reach port 80 on the control server, and only the control server can reach port 22 on the managed servers.
-- With public web access on, the sign-in page is reachable by anyone on the internet. It's protected by the password, the two-factor code, and limits on failed attempts both per address (in fleetctl) and per second (in nginx). nginx refuses HTTPS for any name other than your domain, so scanners hitting the bare IP get nothing.
-- For stricter access, swap the `NOPASSWD:ALL` sudoers line for a list of specific commands. Your saved scripts then have to stay within that list.
+- **Access means root.** Anyone who can sign in has root on every managed server. Keep accounts to people who need them, and remove accounts when people leave.
+- **Sign-in protection:**
+  - a password and a two-factor code, for everyone
+  - after 5 failed attempts from one address in 5 minutes, that address is refused for a few minutes
+  - with public access on, nginx also limits how fast sign-in attempts can be made
+- **Sessions:** a random token in an HttpOnly, SameSite=Strict cookie. Only its hash is stored. Requests coming from other websites are refused.
+- **Public access:** HTTPS only, with HSTS. nginx refuses HTTPS for any name other than your domain, so scanners hitting the bare IP get nothing.
+- **Managed servers** are reached only over Tailscale, with key login and a pinned host key. Tighten your Tailscale ACLs so only your devices can reach the control server's UI, and only the control server can reach port 22 on the managed servers.
+- **Stricter sudo:** for tighter control, replace the `NOPASSWD:ALL` sudoers line on managed servers with a list of specific commands. Your saved commands then have to stay within that list.
 
 ## License
 
