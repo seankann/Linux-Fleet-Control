@@ -254,7 +254,7 @@
         <div class="card">
           <div class="table-responsive">
             <table class="table table-vcenter card-table">
-              <thead><tr><th>Username</th><th>Email</th><th>Created</th><th>Last sign-in</th><th>Active sessions</th><th class="w-1"></th></tr></thead>
+              <thead><tr><th>Username</th><th>Email</th><th>2FA</th><th>Created</th><th>Last sign-in</th><th>Active sessions</th><th class="w-1"></th></tr></thead>
               <tbody id="userTable"></tbody>
             </table>
           </div>
@@ -744,12 +744,15 @@ async function loadUsers() {
     <td><div class="d-flex align-items-center"><span class="avatar avatar-sm bg-primary-lt me-2">${esc(u.username.slice(0, 2).toUpperCase())}</span>
       <span class="fw-medium">${esc(u.username)}</span>${u.id === ME.id ? '<span class="badge bg-green-lt ms-2">you</span>' : ''}</div></td>
     <td class="text-secondary">${u.email ? esc(u.email) : '—'}</td>
+    <td>${u.totp_enabled ? '<span class="badge bg-green-lt"><i class="ti ti-shield-check me-1"></i>on</span>'
+                         : '<span class="badge bg-yellow-lt" title="They will set it up at their next sign-in">not set up</span>'}</td>
     <td class="text-secondary">${fmtTime(u.created_at)}</td>
     <td class="text-secondary" title="${fmtTime(u.last_login)}">${fmtAgo(u.last_login)}</td>
     <td>${u.active_sessions}</td>
     <td><div class="btn-list flex-nowrap">${u.id === ME.id
       ? '<button class="btn btn-sm" onclick="openMyPassword()"><i class="ti ti-key me-1"></i>Change password</button>'
       : `<button class="btn btn-sm" onclick="openSetPassword(${u.id})"><i class="ti ti-key me-1"></i>Set password</button>
+         ${u.totp_enabled ? `<button class="btn btn-sm" onclick="reset2fa(${u.id})" title="For a lost or replaced phone"><i class="ti ti-shield-x me-1"></i>Reset 2FA</button>` : ''}
          <button class="btn btn-sm btn-outline-danger" onclick="deleteUser(${u.id})"><i class="ti ti-trash"></i></button>`}</div></td></tr>`).join('');
   loadInvites();
 }
@@ -880,6 +883,11 @@ function openSetPassword(id) {
     await api('PUT', `/api/users/${id}/password`, { password: $('#pwNew').value });
     toast('success', `Password set for ${u.username}. Their sessions were signed out.`); loadUsers();
   } });
+}
+async function reset2fa(id) {
+  const u = USERS.find(x => x.id === id);
+  if (!await confirmBox({ title: `Reset two-factor sign-in for ${u.username}?`, body: 'They will be signed out and will scan a new QR code at their next sign-in. Use this when they lose or replace their phone.', ok: 'Reset 2FA', danger: true })) return;
+  try { await api('POST', `/api/users/${id}/reset-2fa`); toast('success', `Two-factor sign-in reset for ${u.username}.`); loadUsers(); } catch (e) { toast('danger', e.message); }
 }
 async function deleteUser(id) {
   const u = USERS.find(x => x.id === id);

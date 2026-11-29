@@ -4,7 +4,8 @@ A small web console for running update commands on your servers over Tailscale.
 
 - **Control server:** Rocky Linux. It runs the web UI and connects out over SSH.
 - **Managed servers:** any common Linux distro (Debian/Ubuntu, Rocky/RHEL/Alma/Fedora, openSUSE/SLES). They need only an SSH user and a key, with no agent installed. The built-in update commands use `apt`, so they're for Debian/Ubuntu servers.
-- The UI listens only on the control server's Tailscale IP. Tailscale handles encryption and who can reach it. A sign-in page with named user accounts protects the UI itself.
+- By default the UI is reachable only on the control server's Tailscale IP. It can also be put on the internet over HTTPS, with a Let's Encrypt certificate that renews itself (see [Public web access](#public-web-access)). Either way, the control server reaches the managed servers only over Tailscale.
+- Sign-in uses named user accounts, a password and a code from an authenticator app (two-factor sign-in, required for everyone).
 
 ## 1. Install on the Rocky control server
 
@@ -17,6 +18,23 @@ sudo bash install-rocky.sh
 ```
 
 The script prints the URL (`http://<tailscale-ip>`), an admin password, and the public key that goes on each managed server.
+
+### Public web access
+
+To also reach the UI from the internet at `https://<your domain>`:
+
+1. Create a DNS A record for the domain that points at your public IP.
+2. On your router, forward TCP ports 80 and 443 to the control server.
+3. Run the installer with the domain. Adding an email address for Let's Encrypt is optional: it's used only for expiry and problem notices.
+   ```bash
+   sudo bash install-rocky.sh --domain fleet.example.com --email you@example.com
+   ```
+
+The installer puts nginx in front of fleetctl, gets the certificate, and turns on automatic renewal (`certbot-renew.timer`), with nginx reloading after each renewal. The domain and email are saved in `/etc/fleetctl.env`, so later runs of the installer keep them without the flags.
+
+- If DNS or port forwarding isn't ready yet, the installer says so and keeps going. The UI still works over Tailscale, and you can rerun the installer once those are in place.
+- From the internet, the UI is HTTPS only: plain HTTP requests are sent to HTTPS. From Tailscale addresses, `http://<tailscale-ip>` keeps working, because Tailscale already encrypts that traffic.
+- To go back to Tailscale only, run `sudo bash install-rocky.sh --no-domain`.
 
 ## 2. Onboard each managed server
 
@@ -71,7 +89,8 @@ sudo nano /etc/fleetctl.env && sudo systemctl restart fleetctl   # change port /
 
 ## Users and sign-in
 
-- Sign in at `http://<tailscale-ip>`. The first account is created from `FLEETCTL_USER` / `FLEETCTL_PASSWORD` in `/etc/fleetctl.env` the first time the service starts. After that the env password is no longer used, so change your password in the UI (avatar menu > **Change password**).
+- Sign in at `http://<tailscale-ip>` (or `https://<your domain>`). The first account is created from `FLEETCTL_USER` / `FLEETCTL_PASSWORD` in `/etc/fleetctl.env` the first time the service starts. After that the env password is no longer used, so change your password in the UI (avatar menu > **Change password**).
+- **Two-factor sign-in is required.** The first time each person signs in, they scan a QR code with an authenticator app (Microsoft Authenticator, Google Authenticator, 1Password, Authy and so on). After that, every sign-in asks for the 6-digit code from the app. If someone loses their phone, another user clicks **Reset 2FA** on the Users page, and they set it up again at their next sign-in.
 - Add, remove and reset other accounts on the **Users** page. Every user has full access.
 - **Invite by email** sends someone a link to pick their own username and password. The link works once and expires after 72 hours. They need to be on the tailnet to open it. If email isn't set up, or sending fails, the page shows the link so you can send it yourself. Pending invites can be resent (which makes the old link stop working) or revoked.
 - Sessions last 12 hours and are extended while you're active. Set `FLEETCTL_SESSION_HOURS` to change that. Changing a password signs that user out everywhere else.
@@ -82,6 +101,10 @@ sudo nano /etc/fleetctl.env && sudo systemctl restart fleetctl   # change port /
   sudo systemctl stop fleetctl
   sudo /var/www/html/fleetctrl/venv/bin/python -c "import sqlite3; c=sqlite3.connect('/var/www/html/fleetctrl/data/fleetctl.db'); c.executescript('DELETE FROM sessions; DELETE FROM users;')"
   sudo systemctl start fleetctl     # recreates the user from /etc/fleetctl.env
+  ```
+- **Lost your phone, and there's nobody else to reset your two-factor?** On the command server, clear it for your user (replace `admin` with your username). You'll scan a new QR code at your next sign-in:
+  ```bash
+  sudo /var/www/html/fleetctrl/venv/bin/python -c "import sqlite3; c=sqlite3.connect('/var/www/html/fleetctrl/data/fleetctl.db'); c.execute(\"UPDATE users SET totp_secret=NULL, totp_enabled=0, totp_last=NULL WHERE username='admin'\"); c.commit()"
   ```
 
 ## Email and alerts
@@ -101,4 +124,5 @@ The SMTP password is stored in the database, in the `data` folder that only the 
 
 - Whoever can log into this UI has root on every managed server, so keep the password strong.
 - Tighten Tailscale ACLs so only your devices can reach port 80 on the control box, and only the control box can reach port 22 on the managed servers.
+- With public web access on, the sign-in page is reachable by anyone on the internet. It's protected by the password, the two-factor code, and limits on failed attempts both per address (in fleetctl) and per second (in nginx). nginx refuses HTTPS for any name other than your domain, so scanners hitting the bare IP get nothing.
 - For stricter access, swap the `NOPASSWD:ALL` sudoers line for a list of specific commands. Your saved scripts then have to stay within that list.

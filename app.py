@@ -4,6 +4,7 @@ fleetctl - a small web UI for running update commands on your servers over Tails
 Runs on the control box (Rocky Linux). Targets (any common Linux distro) need only an SSH user + this app's public key.
 """
 import asyncio
+import base64
 import hashlib
 import hmac
 import json
@@ -22,7 +23,7 @@ from email.message import EmailMessage
 from email.utils import formataddr, formatdate, make_msgid
 from pathlib import Path
 from typing import Literal
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 
 import asyncssh
 import uvicorn
@@ -139,8 +140,13 @@ def init_db():
     """)
     if "created_by" not in [r[1] for r in db.execute("PRAGMA table_info(jobs)")]:
         db.execute("ALTER TABLE jobs ADD COLUMN created_by TEXT")
-    if "email" not in [r[1] for r in db.execute("PRAGMA table_info(users)")]:
+    ucols = [r[1] for r in db.execute("PRAGMA table_info(users)")]
+    if "email" not in ucols:
         db.execute("ALTER TABLE users ADD COLUMN email TEXT")
+    if "totp_secret" not in ucols:   # two-factor sign-in
+        db.execute("ALTER TABLE users ADD COLUMN totp_secret TEXT")
+        db.execute("ALTER TABLE users ADD COLUMN totp_enabled INTEGER NOT NULL DEFAULT 0")
+        db.execute("ALTER TABLE users ADD COLUMN totp_last INTEGER")   # last accepted time step (no replays)
     db.execute("DELETE FROM sessions WHERE expires_at < ?", (time.time(),))
     if db.execute("SELECT COUNT(*) FROM users").fetchone()[0] == 0:
         if len(ADMIN_PASS) < 8:
@@ -502,8 +508,9 @@ def session_user(request: Request) -> dict | None:
     if not token:
         return None
     th = _token_hash(token)
+    # Only accounts with two-factor set up count as signed in (older sessions from before 2FA don't).
     u = row("""SELECT u.id, u.username, s.expires_at FROM sessions s JOIN users u ON u.id = s.user_id
-               WHERE s.token_hash = ? AND s.expires_at > ?""", th, time.time())
+               WHERE s.token_hash = ? AND s.expires_at > ? AND u.totp_enabled = 1""", th, time.time())
     if u and u["expires_at"] - time.time() < SESSION_TTL / 2:      # sliding expiry while in use
         execute("UPDATE sessions SET expires_at=? WHERE token_hash=?", time.time() + SESSION_TTL, th)
     return u
@@ -530,6 +537,50 @@ def require_user(request: Request) -> dict:
 
 
 LOGIN_FAILS: dict[str, deque] = defaultdict(deque)
+
+
+# ---- two-factor sign-in (TOTP, RFC 6238: 6 digits, 30 s steps, SHA-1, the authenticator-app standard)
+TOTP_STEP = 30
+TICKET_TTL = 300          # seconds between the password step and the code step
+TICKET_MAX_TRIES = 5
+TICKETS: dict[str, dict] = {}   # ticket -> {user_id, expires, tries, secret (only while enrolling)}
+
+
+def totp_code(secret: str, counter: int) -> str:
+    key = base64.b32decode(secret + "=" * (-len(secret) % 8), casefold=True)
+    h = hmac.new(key, struct.pack(">Q", counter), hashlib.sha1).digest()
+    o = h[-1] & 0x0F
+    return f"{(struct.unpack('>I', h[o:o + 4])[0] & 0x7FFFFFFF) % 1_000_000:06d}"
+
+
+def totp_match(secret: str, code: str, last: int | None) -> int | None:
+    """Accept the current step or one either side (clock drift), never a step at or before `last`."""
+    code = re.sub(r"\D", "", code or "")
+    if len(code) != 6:
+        return None
+    now = int(time.time() // TOTP_STEP)
+    for c in (now - 1, now, now + 1):
+        if (last is None or c > last) and hmac.compare_digest(totp_code(secret, c), code):
+            return c
+    return None
+
+
+def new_ticket(user_id: int, secret: str | None = None) -> str:
+    now = time.time()
+    for k in [k for k, t in TICKETS.items() if t["expires"] < now]:
+        TICKETS.pop(k, None)
+    t = secrets.token_urlsafe(32)
+    TICKETS[t] = {"user_id": user_id, "expires": now + TICKET_TTL, "tries": 0, "secret": secret}
+    return t
+
+
+def enrollment(username: str, secret: str) -> dict:
+    import segno   # imported here so a missing package can't stop the app from starting
+    where = os.environ.get("FLEETCTL_DOMAIN") or socket.gethostname()
+    uri = (f"otpauth://totp/{quote('fleetctl')}:{quote(f'{username}@{where}')}"
+           f"?secret={secret}&issuer=fleetctl&algorithm=SHA1&digits=6&period={TOTP_STEP}")
+    return {"secret": " ".join(secret[i:i + 4] for i in range(0, len(secret), 4)), "uri": uri,
+            "qr": segno.make(uri, error="m").svg_data_uri(scale=5, border=2, dark="#000", light="#fff")}
 
 
 app = FastAPI(title="fleetctl", docs_url=None, redoc_url=None, openapi_url=None)
@@ -577,6 +628,11 @@ def norm_tags(t: str) -> str:
 class LoginIn(BaseModel):
     username: str
     password: str
+
+
+class LoginCodeIn(BaseModel):
+    ticket: str
+    code: str
 
 
 class PasswordChangeIn(BaseModel):
@@ -678,34 +734,75 @@ async def invite_check(body: InviteTokenIn, request: Request):
 
 
 @app.post("/api/invite/accept")
-async def invite_accept(body: InviteAcceptIn, request: Request, response: Response):
+async def invite_accept(body: InviteAcceptIn, request: Request):
+    """Creates the account but doesn't sign in: the invitee signs in next, which walks them through
+    setting up two-factor sign-in like everyone else."""
     same_origin(request)
     inv = valid_invite(body.token)
     if row("SELECT id FROM users WHERE username=?", body.username):
         raise HTTPException(400, "That username is taken. Pick another one.")
     now = time.time()
-    uid = execute("INSERT INTO users(username, pw_hash, email, created_at, last_login) VALUES (?,?,?,?,?)",
-                  body.username, hash_password(body.password), inv["email"], now, now)
+    execute("INSERT INTO users(username, pw_hash, email, created_at) VALUES (?,?,?,?)",
+            body.username, hash_password(body.password), inv["email"], now)
     execute("UPDATE invites SET accepted_at=? WHERE id=?", now, inv["id"])
-    create_session(response, request, uid)
-    return {"ok": True}
+    return {"ok": True, "username": body.username}
 
 
 # ---- auth endpoints (public)
-@app.post("/api/login")
-async def login(body: LoginIn, request: Request, response: Response):
+def login_fails(request: Request) -> deque:
     ip, now = client_ip(request), time.time()
     fails = LOGIN_FAILS[ip]
     while fails and fails[0] < now - LOGIN_FAIL_WINDOW:
         fails.popleft()
     if len(fails) >= LOGIN_MAX_FAILS:
         raise HTTPException(429, f"Too many failed attempts. Try again in {int(fails[0] + LOGIN_FAIL_WINDOW - now) + 1}s.")
-    u = row("SELECT id, pw_hash FROM users WHERE username = ?", body.username.strip())
+    return fails
+
+
+@app.post("/api/login")
+async def login(body: LoginIn, request: Request):
+    """Step 1: password. No session yet: returns a short-lived ticket for step 2 (the 2FA code),
+    plus a QR code to scan if this account hasn't set up two-factor sign-in."""
+    same_origin(request)
+    fails = login_fails(request)
+    u = row("SELECT id, username, pw_hash, totp_enabled FROM users WHERE username = ?", body.username.strip())
     if not verify_password(body.password, u["pw_hash"] if u else DUMMY_HASH) or not u:
-        fails.append(now)
+        fails.append(time.time())
         await asyncio.sleep(0.5)
         raise HTTPException(401, "Wrong username or password")
+    if u["totp_enabled"]:
+        return {"step": "code", "ticket": new_ticket(u["id"])}
+    secret = base64.b32encode(secrets.token_bytes(20)).decode()
+    return {"step": "enroll", "ticket": new_ticket(u["id"], secret), **enrollment(u["username"], secret)}
+
+
+@app.post("/api/login/code")
+async def login_code(body: LoginCodeIn, request: Request, response: Response):
+    """Step 2: the 6-digit code. While enrolling, the first correct code also turns two-factor on."""
+    same_origin(request)
+    fails = login_fails(request)
+    t = TICKETS.get(body.ticket)
+    if not t or t["expires"] < time.time():
+        TICKETS.pop(body.ticket, None)
+        raise HTTPException(401, "This sign-in has expired. Start again.")
+    u = row("SELECT id, totp_secret, totp_last FROM users WHERE id=?", t["user_id"])
+    secret = t["secret"] or (u and u["totp_secret"])
+    step = totp_match(secret, body.code, None if t["secret"] else u["totp_last"]) if u and secret else None
+    if step is None:
+        fails.append(time.time())
+        t["tries"] += 1
+        if t["tries"] >= TICKET_MAX_TRIES:
+            TICKETS.pop(body.ticket, None)
+            raise HTTPException(401, "Too many wrong codes. Start again.")
+        await asyncio.sleep(0.5)
+        raise HTTPException(401, "That code isn't right. Check your authenticator app and try again.")
+    TICKETS.pop(body.ticket, None)
     fails.clear()
+    now = time.time()
+    if t["secret"]:
+        execute("UPDATE users SET totp_secret=?, totp_enabled=1, totp_last=? WHERE id=?", t["secret"], step, u["id"])
+    else:
+        execute("UPDATE users SET totp_last=? WHERE id=?", step, u["id"])
     execute("DELETE FROM sessions WHERE expires_at < ?", now)
     execute("UPDATE users SET last_login=? WHERE id=?", now, u["id"])
     create_session(response, request, u["id"])
@@ -742,7 +839,7 @@ async def change_my_password(body: PasswordChangeIn, request: Request, response:
 
 @api.get("/users")
 async def list_users():
-    return rows("""SELECT u.id, u.username, u.email, u.created_at, u.last_login,
+    return rows("""SELECT u.id, u.username, u.email, u.created_at, u.last_login, u.totp_enabled,
                    (SELECT COUNT(*) FROM sessions s WHERE s.user_id=u.id AND s.expires_at > ?) AS active_sessions
                    FROM users u ORDER BY u.username""", time.time())
 
@@ -760,6 +857,16 @@ async def set_user_password(uid: int, body: PasswordSetIn, user: dict = Depends(
     if uid == user["id"]:
         raise HTTPException(400, "Use 'Change password' for your own account")
     execute("UPDATE users SET pw_hash=? WHERE id=?", hash_password(body.password), uid)
+    execute("DELETE FROM sessions WHERE user_id=?", uid)
+    return {"ok": True}
+
+
+@api.post("/users/{uid}/reset-2fa")
+async def reset_user_2fa(uid: int, user: dict = Depends(require_user)):
+    """For a lost phone: they'll scan a new QR code at their next sign-in."""
+    if uid == user["id"]:
+        raise HTTPException(400, "Ask another user to reset your two-factor sign-in")
+    execute("UPDATE users SET totp_secret=NULL, totp_enabled=0, totp_last=NULL WHERE id=?", uid)
     execute("DELETE FROM sessions WHERE user_id=?", uid)
     return {"ok": True}
 

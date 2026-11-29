@@ -79,9 +79,9 @@ $('#acceptForm').onsubmit = async e => {
   if ($('#password').value !== $('#password2').value) return err('The two passwords do not match.');
   $('#btn').disabled = true;
   try {
-    await post('/api/invite/accept', { token, username: $('#username').value.trim(), password: $('#password').value });
+    const r = await post('/api/invite/accept', { token, username: $('#username').value.trim(), password: $('#password').value });
     sessionStorage.removeItem('fleetctl-invite');
-    location.href = '/';
+    location.href = '/login?new=1&u=' + encodeURIComponent(r.username);   // sign in next, which sets up 2FA
   } catch (ex) { err(ex.message); $('#btn').disabled = false; }
 };
 </script>

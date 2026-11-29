@@ -8,6 +8,10 @@
   <script>document.documentElement.setAttribute('data-bs-theme', localStorage.getItem('fleetctl-theme') || 'dark');</script>
   <link href="/vendor/tabler/tabler.min.css" rel="stylesheet">
   <link href="/vendor/tabler-icons/tabler-icons.min.css" rel="stylesheet">
+  <style>
+    .qr { background: #fff; border-radius: 8px; padding: 6px; width: 200px; height: 200px; image-rendering: pixelated; }
+    .code-input { font-size: 1.5rem; letter-spacing: .4em; text-align: center; font-variant-numeric: tabular-nums; }
+  </style>
 </head>
 <body class="d-flex flex-column">
 <div class="page page-center">
@@ -19,8 +23,10 @@
     </div>
     <div class="card card-md">
       <div class="card-body">
-        <h2 class="h2 text-center mb-4">Sign in</h2>
-        <form id="loginForm" autocomplete="on" novalidate>
+        <!-- step 1: password -->
+        <form id="pwForm" autocomplete="on" novalidate>
+          <h2 class="h2 text-center mb-4">Sign in</h2>
+          <div class="alert alert-success d-none" id="welcome"></div>
           <div class="mb-3">
             <label class="form-label" for="username">Username</label>
             <input type="text" id="username" class="form-control" autocomplete="username" autofocus required>
@@ -34,36 +40,93 @@
               </span>
             </div>
           </div>
-          <div class="alert alert-danger d-none" id="loginError" role="alert"></div>
+          <div class="alert alert-danger d-none" id="pwErr" role="alert"></div>
           <div class="form-footer">
-            <button type="submit" class="btn btn-primary w-100" id="loginBtn">
-              <i class="ti ti-login-2 me-2"></i>Sign in
-            </button>
+            <button type="submit" class="btn btn-primary w-100" id="pwBtn"><i class="ti ti-login-2 me-2"></i>Sign in</button>
           </div>
+        </form>
+
+        <!-- step 2: code (and first-time setup) -->
+        <form id="codeForm" class="d-none" autocomplete="off" novalidate>
+          <div id="enroll" class="d-none">
+            <h2 class="h2 text-center mb-2">Set up two-factor sign-in</h2>
+            <p class="text-secondary text-center">Every account needs this. Scan the code with an authenticator app
+              (Microsoft Authenticator, Google Authenticator, 1Password, Authy, …), then enter the 6-digit code it shows.</p>
+            <div class="text-center mb-2"><img id="qr" class="qr" alt="QR code for your authenticator app"></div>
+            <details class="mb-3 text-center"><summary class="text-secondary small">Can't scan? Enter this key instead</summary>
+              <code class="d-block mt-2 fs-4 user-select-all" id="secret"></code>
+              <div class="text-secondary small mt-1">Time-based, 6 digits, 30 seconds.</div></details>
+          </div>
+          <div id="askCode">
+            <h2 class="h2 text-center mb-2">Two-factor sign-in</h2>
+            <p class="text-secondary text-center">Enter the 6-digit code from your authenticator app.</p>
+          </div>
+          <div class="mb-3">
+            <input type="text" id="code" class="form-control code-input" inputmode="numeric" autocomplete="one-time-code"
+                   maxlength="7" placeholder="000000" required>
+          </div>
+          <div class="alert alert-danger d-none" id="codeErr" role="alert"></div>
+          <div class="form-footer">
+            <button type="submit" class="btn btn-primary w-100" id="codeBtn"><i class="ti ti-shield-check me-2"></i>Verify</button>
+          </div>
+          <div class="text-center mt-3"><a href="/login" class="link-secondary small">Start over</a></div>
         </form>
       </div>
     </div>
-    <div class="text-center text-secondary mt-3">Server update console · Tailscale only</div>
+    <div class="text-center text-secondary mt-3">Server update console</div>
   </div>
 </div>
 <script>
-const form = document.getElementById('loginForm'), err = document.getElementById('loginError'), btn = document.getElementById('loginBtn');
-document.getElementById('togglePw').onclick = e => {
+const $ = s => document.querySelector(s);
+let ticket = null;
+const show = (el, msg) => { el.textContent = msg; el.classList.remove('d-none'); };
+async function post(url, body) {
+  const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(Array.isArray(d.detail) ? d.detail.map(x => x.msg).join('; ') : (d.detail || 'Sign in failed'));
+  return d;
+}
+
+// Coming from an accepted invite: /login?u=<username>&new=1
+const q = new URLSearchParams(location.search);
+if (q.get('u')) { $('#username').value = q.get('u'); $('#password').focus(); }
+if (q.get('new')) show($('#welcome'), 'Your account is ready. Sign in to set up two-factor sign-in.');
+
+$('#togglePw').onclick = e => { e.preventDefault(); const pw = $('#password'); pw.type = pw.type === 'password' ? 'text' : 'password'; };
+
+$('#pwForm').onsubmit = async e => {
   e.preventDefault();
-  const pw = document.getElementById('password'); pw.type = pw.type === 'password' ? 'text' : 'password';
-};
-form.onsubmit = async e => {
-  e.preventDefault();
-  err.classList.add('d-none'); btn.disabled = true;
+  $('#pwErr').classList.add('d-none'); $('#pwBtn').disabled = true;
   try {
-    const r = await fetch('/api/login', { method: 'POST', headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({ username: document.getElementById('username').value, password: document.getElementById('password').value }) });
-    if (r.ok) { location.href = '/'; return; }
-    const d = await r.json().catch(() => ({}));
-    err.textContent = d.detail || 'Sign in failed'; err.classList.remove('d-none');
-    document.getElementById('password').select();
-  } catch { err.textContent = 'Could not reach the server'; err.classList.remove('d-none'); }
-  btn.disabled = false;
+    const d = await post('/api/login', { username: $('#username').value, password: $('#password').value });
+    ticket = d.ticket;
+    const enrolling = d.step === 'enroll';
+    $('#enroll').classList.toggle('d-none', !enrolling); $('#askCode').classList.toggle('d-none', enrolling);
+    if (enrolling) { $('#qr').src = d.qr; $('#secret').textContent = d.secret; }
+    $('#pwForm').classList.add('d-none'); $('#codeForm').classList.remove('d-none');
+    $('#password').value = ''; $('#code').focus();
+  } catch (ex) {
+    show($('#pwErr'), ex.message.includes('fetch') ? 'Could not reach the server' : ex.message);
+    $('#password').select();
+  }
+  $('#pwBtn').disabled = false;
+};
+
+$('#code').oninput = () => { if ($('#code').value.replace(/\D/g, '').length === 6) $('#codeForm').requestSubmit(); };
+$('#codeForm').onsubmit = async e => {
+  e.preventDefault();
+  if ($('#codeBtn').disabled) return;
+  $('#codeErr').classList.add('d-none'); $('#codeBtn').disabled = true;
+  try {
+    await post('/api/login/code', { ticket, code: $('#code').value });
+    location.href = '/';
+    return;
+  } catch (ex) {
+    show($('#codeErr'), ex.message);
+    if (/start again/i.test(ex.message)) setTimeout(() => location.href = '/login', 2500);
+    $('#code').value = ''; $('#code').focus();
+  }
+  $('#codeBtn').disabled = false;
 };
 </script>
 </body>
