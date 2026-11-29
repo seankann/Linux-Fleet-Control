@@ -194,7 +194,7 @@ fi
 if [ -n "${NEW_PASS:-}" ]; then
   echo "First login:  admin / $NEW_PASS   (you'll set up two-factor sign-in, then change the password: avatar menu > Change password)"
 else
-  echo "Sign in with your existing fleetctl user (manage users on the Users page)"
+  echo "Sign in with your existing fleetctl user (manage users under Settings > Users)"
 fi
 echo
 echo "Public key to put on each managed server:"

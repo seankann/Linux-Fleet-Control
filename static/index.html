@@ -55,10 +55,11 @@
           <li class="nav-item" data-nav="servers"><a class="nav-link" href="#servers"><i class="ti ti-server me-2"></i>Servers</a></li>
           <li class="nav-item" data-nav="commands"><a class="nav-link" href="#commands"><i class="ti ti-terminal-2 me-2"></i>Commands</a></li>
           <li class="nav-item" data-nav="history"><a class="nav-link" href="#history"><i class="ti ti-history me-2"></i>History</a></li>
-          <li class="nav-item" data-nav="users"><a class="nav-link" href="#users"><i class="ti ti-users me-2"></i>Users</a></li>
           <li class="nav-item dropdown" data-nav="settings">
-            <a class="nav-link dropdown-toggle" href="#settings-smtp" data-bs-toggle="dropdown" data-bs-auto-close="true" role="button" aria-expanded="false"><i class="ti ti-settings me-2"></i>Settings</a>
+            <a class="nav-link dropdown-toggle" href="#settings-users" data-bs-toggle="dropdown" data-bs-auto-close="true" role="button" aria-expanded="false"><i class="ti ti-settings me-2"></i>Settings</a>
             <div class="dropdown-menu">
+              <a class="dropdown-item" href="#settings-users" data-sub="settings-users"><i class="ti ti-users me-2"></i>Users</a>
+              <div class="dropdown-divider"></div>
               <a class="dropdown-item" href="#settings-smtp" data-sub="settings-smtp"><i class="ti ti-mail-cog me-2"></i>SMTP</a>
               <a class="dropdown-item" href="#settings-alerts" data-sub="settings-alerts"><i class="ti ti-bell-ringing me-2"></i>Alerts</a>
               <a class="dropdown-item" href="#settings-letsencrypt" data-sub="settings-letsencrypt"><i class="ti ti-lock me-2"></i>Let's Encrypt</a>
@@ -240,9 +241,9 @@
     </section>
 
     <!-- ======================= USERS ======================= -->
-    <section data-page="users">
+    <section data-page="settings-users">
       <div class="page-header d-print-none"><div class="container-xl"><div class="row align-items-center">
-        <div class="col"><div class="page-pretitle">Access</div><h2 class="page-title">Users</h2></div>
+        <div class="col"><div class="page-pretitle">Settings</div><h2 class="page-title">Users</h2></div>
         <div class="col-auto"><div class="btn-list">
           <button class="btn btn-primary" onclick="openInviteModal()"><i class="ti ti-mail-forward me-2"></i>Invite by email</button>
           <button class="btn" onclick="openUserModal()"><i class="ti ti-user-plus me-2"></i>Add user</button>
@@ -556,16 +557,18 @@ function confirmBox({ title, body = '', ok = 'Confirm', danger = false }) {
 }
 
 // ---------------- routing (hash based)
-const PAGES = ['run', 'servers', 'commands', 'history', 'users', 'settings-smtp', 'settings-alerts', 'settings-letsencrypt'];
+const PAGES = ['run', 'servers', 'commands', 'history', 'settings-users', 'settings-smtp', 'settings-alerts', 'settings-letsencrypt'];
 function route() {
-  if (location.hash === '#settings') return location.replace('#settings-smtp');   // old link
+  const moved = { '#settings': '#settings-smtp', '#users': '#settings-users' };   // old links
+  if (moved[location.hash]) return location.replace(moved[location.hash]);
   const page = PAGES.includes(location.hash.slice(1)) ? location.hash.slice(1) : 'run';
   document.querySelectorAll('[data-page]').forEach(s => s.classList.toggle('active', s.dataset.page === page));
   // A top-level item is active for its own page and for its sub-pages ("settings" for "settings-smtp").
   document.querySelectorAll('[data-nav]').forEach(li => li.classList.toggle('active', page === li.dataset.nav || page.startsWith(li.dataset.nav + '-')));
   document.querySelectorAll('[data-sub]').forEach(a => a.classList.toggle('active', a.dataset.sub === page));
-  if (page.startsWith('settings-')) loadSettings();
-  else ({ servers: loadServers, commands: loadCommands, history: loadHistory, users: loadUsers })[page]?.();
+  if (page === 'settings-users') loadUsers();
+  else if (page.startsWith('settings-')) loadSettings();
+  else ({ servers: loadServers, commands: loadCommands, history: loadHistory })[page]?.();
 }
 window.addEventListener('hashchange', route);
 

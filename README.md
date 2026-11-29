@@ -94,8 +94,8 @@ sudo nano /etc/fleetctl.env && sudo systemctl restart fleetctl   # change port /
 ## Users and sign-in
 
 - Sign in at `http://<tailscale-ip>` (or `https://<your domain>`). The first account is created from `FLEETCTL_USER` / `FLEETCTL_PASSWORD` in `/etc/fleetctl.env` the first time the service starts. After that the env password is no longer used, so change your password in the UI (avatar menu > **Change password**).
-- **Two-factor sign-in is required.** The first time each person signs in, they scan a QR code with an authenticator app (Microsoft Authenticator, Google Authenticator, 1Password, Authy and so on). After that, every sign-in asks for the 6-digit code from the app. If someone loses their phone, another user clicks **Reset 2FA** on the Users page, and they set it up again at their next sign-in.
-- Add, remove and reset other accounts on the **Users** page. Every user has full access.
+- **Two-factor sign-in is required.** The first time each person signs in, they scan a QR code with an authenticator app (Microsoft Authenticator, Google Authenticator, 1Password, Authy and so on). After that, every sign-in asks for the 6-digit code from the app. If someone loses their phone, another user clicks **Reset 2FA** under **Settings > Users**, and they set it up again at their next sign-in.
+- Add, remove and reset other accounts under **Settings > Users**. Every user has full access.
 - **Invite by email** sends someone a link to pick their own username and password. The link works once and expires after 72 hours. They need to be on the tailnet to open it. If email isn't set up, or sending fails, the page shows the link so you can send it yourself. Pending invites can be resent (which makes the old link stop working) or revoked.
 - Sessions last 12 hours and are extended while you're active. Set `FLEETCTL_SESSION_HOURS` to change that. Changing a password signs that user out everywhere else.
 - After 5 failed sign-ins from one address within 5 minutes, further attempts are refused for a few minutes.
