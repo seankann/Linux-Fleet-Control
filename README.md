@@ -25,16 +25,20 @@ To also reach the UI from the internet at `https://<your domain>`:
 
 1. Create a DNS A record for the domain that points at your public IP.
 2. On your router, forward TCP ports 80 and 443 to the control server.
-3. Run the installer with the domain. Adding an email address for Let's Encrypt is optional: it's used only for expiry and problem notices.
+3. In fleetctl, open **Settings > Web access**. Choose **Public**, enter the domain and, if you want, an email address for Let's Encrypt (it's used only for expiry and problem notices), then click **Apply**. **Check DNS** shows what the domain resolves to before you apply.
+
+   Or do the same from the command line:
    ```bash
    sudo bash install-rocky.sh --domain fleet.example.com --email you@example.com
    ```
 
-The installer puts nginx in front of fleetctl, gets the certificate, and turns on automatic renewal (`certbot-renew.timer`), with nginx reloading after each renewal. The domain and email are saved in `/etc/fleetctl.env`, so later runs of the installer keep them without the flags.
+This puts nginx in front of fleetctl, gets the certificate, and turns on automatic renewal (`certbot-renew.timer`), with nginx reloading after each renewal. The Web access card shows progress, the certificate's expiry date and a log of the last change. The domain and email are saved in `/etc/fleetctl.env`.
+
+How the page makes these changes: fleetctl doesn't run as root, so it can't change nginx, certbot or the firewall itself. It leaves a small request (just the domain and email) in its data folder. A root systemd watcher (`fleetctl-webaccess.path`) checks the values and applies them with `/usr/local/libexec/fleetctl-webaccess`, a root-owned script that fleetctl can't modify.
 
 - If DNS or port forwarding isn't ready yet, the installer says so and keeps going. The UI still works over Tailscale, and you can rerun the installer once those are in place.
 - From the internet, the UI is HTTPS only: plain HTTP requests are sent to HTTPS. From Tailscale addresses, `http://<tailscale-ip>` keeps working, because Tailscale already encrypts that traffic.
-- To go back to Tailscale only, run `sudo bash install-rocky.sh --no-domain`.
+- To go back to Tailscale only, choose **Tailscale only** on the Web access card, or run `sudo bash install-rocky.sh --no-domain`.
 
 ## 2. Onboard each managed server
 

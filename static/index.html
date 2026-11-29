@@ -323,7 +323,65 @@
             <div class="card-header"><h3 class="card-title"><i class="ti ti-link me-2"></i>fleetctl address</h3></div>
             <div class="card-body">
               <input id="appUrl" class="form-control" placeholder="http://100.x.y.z">
-              <div class="form-hint">Used for links in invites and alerts. People open it from the tailnet, so use this server's Tailscale IP or MagicDNS name.</div>
+              <div class="form-hint">Used for links in invites and alerts. Use the public <code>https://</code> address if web access is on, otherwise this server's Tailscale IP or MagicDNS name.</div>
+            </div>
+          </div>
+        </div>
+        <div class="col-12">
+          <div class="card" id="waCard">
+            <div class="card-header">
+              <h3 class="card-title"><i class="ti ti-world-www me-2"></i>Web access (HTTPS)</h3>
+              <div class="card-actions" id="waBadge"></div>
+            </div>
+            <div class="card-body">
+              <div class="alert alert-warning d-none" id="waNoHelper">The web access helper isn't installed on this server yet. Run <code>install-rocky.sh</code> again to add it.</div>
+              <div class="row g-4">
+                <div class="col-lg-6">
+                  <label class="form-label">Who can reach this UI</label>
+                  <div class="form-selectgroup form-selectgroup-boxes d-flex flex-column mb-3">
+                    <label class="form-selectgroup-item flex-fill">
+                      <input type="radio" name="waMode" value="tailscale" class="form-selectgroup-input">
+                      <div class="form-selectgroup-label d-flex align-items-center p-3">
+                        <span class="form-selectgroup-check me-3"></span>
+                        <div><div class="fw-medium">Tailscale only</div><div class="text-secondary small">Only devices on your tailnet, at <code>http://&lt;tailscale-ip&gt;</code>.</div></div>
+                      </div>
+                    </label>
+                    <label class="form-selectgroup-item flex-fill">
+                      <input type="radio" name="waMode" value="public" class="form-selectgroup-input">
+                      <div class="form-selectgroup-label d-flex align-items-center p-3">
+                        <span class="form-selectgroup-check me-3"></span>
+                        <div><div class="fw-medium">Public, with a Let's Encrypt certificate</div><div class="text-secondary small">Anyone on the internet at <code>https://&lt;your domain&gt;</code> (two-factor sign-in protects it). Tailscale access keeps working. The certificate renews itself.</div></div>
+                      </div>
+                    </label>
+                  </div>
+                  <div id="waPublicFields">
+                    <div class="mb-3"><label class="form-label required">Domain name</label>
+                      <div class="input-group">
+                        <input id="waDomain" class="form-control" placeholder="fleet.example.com" autocomplete="off">
+                        <button class="btn" onclick="checkDns()" id="waDnsBtn"><i class="ti ti-world-search me-1"></i>Check DNS</button>
+                      </div>
+                      <div class="form-hint" id="waDnsResult"></div></div>
+                    <div class="mb-3"><label class="form-label">Email for Let's Encrypt <span class="text-secondary fw-normal">(optional)</span></label>
+                      <input id="waEmail" class="form-control" placeholder="you@example.com">
+                      <div class="form-hint">Let's Encrypt only uses this for notices, such as a certificate that's about to expire because renewal failed. Leave it blank to register without one.</div></div>
+                  </div>
+                  <button class="btn btn-primary" id="waApply" onclick="applyWebAccess()"><i class="ti ti-check me-1"></i>Apply</button>
+                  <div class="form-hint mt-2">fleetctl restarts when you switch between the two, which takes a few seconds.</div>
+                </div>
+                <div class="col-lg-6">
+                  <div id="waPublicSteps">
+                    <label class="form-label">Before you apply</label>
+                    <ol class="text-secondary ps-3 mb-3">
+                      <li>Create a DNS <b>A record</b> for the domain that points at your public IP. <b>Check DNS</b> shows what it resolves to now.</li>
+                      <li>On your router, forward TCP ports <b>80</b> and <b>443</b> to this server. Let's Encrypt checks the domain over port 80, and renewals use it too.</li>
+                    </ol>
+                  </div>
+                  <label class="form-label">Status</label>
+                  <div id="waStatus" class="mb-2 text-secondary">Loading…</div>
+                  <details id="waLogWrap"><summary class="text-secondary small">Log of the last change</summary>
+                    <pre class="mt-2 small" id="waLog" style="max-height: 320px; overflow: auto; white-space: pre-wrap"></pre></details>
+                </div>
+              </div>
             </div>
           </div>
         </div>
@@ -822,6 +880,82 @@ async function loadSettings() {
   $('#alOffline').checked = s.alerts.on_offline; $('#alOnline').checked = s.alerts.on_online; $('#alJob').checked = s.alerts.on_job_failed;
   $('#appUrl').value = s.app_url || location.origin;
   if (!$('#smTestTo').value) $('#smTestTo').value = ME.email || s.alerts.recipients.split(',')[0].trim();
+  loadWebAccess(true);
+}
+
+// ---------------- web access (public HTTPS via the root helper)
+let waTimer = null;
+const waMode = () => document.querySelector('input[name="waMode"]:checked')?.value || 'tailscale';
+function waShowFields() {
+  const pub = waMode() === 'public';
+  $('#waPublicFields').classList.toggle('d-none', !pub); $('#waPublicSteps').classList.toggle('d-none', !pub);
+}
+document.querySelectorAll('input[name="waMode"]').forEach(r => r.onchange = waShowFields);
+async function loadWebAccess(fillForm) {
+  clearTimeout(waTimer);
+  let w;
+  try { w = await api('GET', '/api/web-access'); }
+  catch (e) {   // fleetctl restarts while a change is applied: keep trying
+    $('#waStatus').innerHTML = '<span class="spinner-border spinner-border-sm me-2"></span>fleetctl is restarting…';
+    waTimer = setTimeout(() => loadWebAccess(false), 3000); return;
+  }
+  const st = w.status, busy = w.pending || st?.state === 'running';
+  $('#waNoHelper').classList.toggle('d-none', w.helper || w.pending);
+  if (fillForm && st) {
+    document.querySelector(`input[name="waMode"][value="${st.domain ? 'public' : 'tailscale'}"]`).checked = true;
+    $('#waDomain').value = st.domain || ''; $('#waEmail').value = st.email || '';
+  } else if (fillForm) { document.querySelector('input[name="waMode"][value="tailscale"]').checked = true; }
+  waShowFields();
+
+  const pub = st?.domain, url = pub ? `https://${st.domain}` : '';
+  $('#waBadge').innerHTML = !st ? '' : busy ? '<span class="badge bg-blue-lt">applying…</span>'
+    : st.state === 'ok' ? (pub ? '<span class="badge bg-green-lt"><i class="ti ti-world me-1"></i>public</span>' : '<span class="badge bg-secondary-lt"><i class="ti ti-lock me-1"></i>Tailscale only</span>')
+    : st.state === 'waiting' ? '<span class="badge bg-yellow-lt">waiting</span>' : '<span class="badge bg-red-lt">problem</span>';
+  let html;
+  if (busy) html = `<span class="spinner-border spinner-border-sm me-2"></span>${esc(w.pending ? 'Starting…' : st.message)} This can take a minute.`;
+  else if (!st) html = 'Tailscale only.';
+  else {
+    const icon = { ok: 'circle-check text-green', waiting: 'alert-triangle text-yellow', error: 'alert-circle text-red' }[st.state] || 'info-circle';
+    html = `<div><i class="ti ti-${icon} me-1"></i>${st.state === 'ok' && pub ? `Public at <a href="${esc(url)}" target="_blank" rel="noopener">${esc(url)}</a>` : esc(st.message)}</div>`;
+    if (pub && st.cert_expires) {
+      const days = Math.round((st.cert_expires * 1000 - Date.now()) / 86400000);
+      html += `<div class="small mt-1">Certificate valid until ${esc(new Date(st.cert_expires * 1000).toLocaleDateString())} (${days} days). `
+        + (st.renew_timer ? 'It renews automatically about 30 days before then.' : '<span class="text-red">Automatic renewal is not running.</span>') + '</div>';
+    }
+    if (st.state === 'ok' && pub && $('#appUrl').value.replace(/\/$/, '') !== url)
+      html += `<div class="mt-2"><button class="btn btn-sm" onclick="$('#appUrl').value='${esc(url)}'; saveSettings()"><i class="ti ti-link me-1"></i>Use ${esc(url)} in invite and alert links</button></div>`;
+    html += `<div class="small mt-1">Last change ${fmtAgo(st.updated)}.</div>`;
+  }
+  $('#waStatus').innerHTML = html;
+  $('#waLog').textContent = w.log || '(nothing yet)';
+  $('#waApply').disabled = busy;
+  if (busy) { $('#waLogWrap').open = true; $('#waLog').scrollTop = $('#waLog').scrollHeight; }
+  if (busy && location.hash === '#settings') waTimer = setTimeout(() => loadWebAccess(false), 3000);
+}
+async function checkDns() {
+  const d = $('#waDomain').value.trim(), out = $('#waDnsResult'), btn = $('#waDnsBtn');
+  if (!d) return;
+  btn.classList.add('btn-loading'); btn.disabled = true;
+  try {
+    const r = await api('GET', `/api/web-access/dns?domain=${encodeURIComponent(d)}`);
+    out.innerHTML = r.addresses.length
+      ? `<i class="ti ti-circle-check text-green me-1"></i>${esc(r.domain)} resolves to <b>${r.addresses.map(esc).join(', ')}</b>. Make sure that's your public IP.`
+      : `<i class="ti ti-alert-triangle text-yellow me-1"></i>${esc(r.domain)} doesn't resolve yet. Create the DNS record first (it can take a few minutes to appear).`;
+  } catch (e) { out.textContent = e.message; }
+  btn.classList.remove('btn-loading'); btn.disabled = false;
+}
+async function applyWebAccess() {
+  const pub = waMode() === 'public', domain = pub ? $('#waDomain').value.trim() : '';
+  if (pub && !domain) return toast('warning', 'Enter the domain name first.');
+  const ok = await confirmBox(pub
+    ? { title: `Make fleetctl public at https://${domain}?`, body: 'Anyone on the internet will be able to reach the sign-in page, protected by passwords and two-factor sign-in. fleetctl restarts while this is set up.', ok: 'Make public' }
+    : { title: 'Switch to Tailscale only?', body: 'The public address stops working. fleetctl restarts while this is applied.', ok: 'Switch', danger: true });
+  if (!ok) return;
+  try {
+    await api('POST', '/api/web-access', { domain, email: pub ? $('#waEmail').value.trim() : '' });
+    toast('info', 'Applying web access settings…');
+    loadWebAccess(false);
+  } catch (e) { toast('danger', e.message, 12000); }
 }
 // Suggest the usual port when the encryption changes, unless a custom port was typed.
 $('#smSec').onchange = () => { if (['587', '465', '25', ''].includes($('#smPort').value)) $('#smPort').value = { starttls: 587, ssl: 465, none: 25 }[$('#smSec').value]; };

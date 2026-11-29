@@ -677,6 +677,11 @@ class TestEmailIn(BaseModel):
     to: str
 
 
+class WebAccessIn(BaseModel):
+    domain: str = ""      # "" = Tailscale only
+    email: str = ""
+
+
 class InviteIn(BaseModel):
     email: str
 
@@ -976,6 +981,64 @@ async def test_email(body: TestEmailIn, user: dict = Depends(require_user)):
     except Exception as e:
         raise HTTPException(400, f"Sending failed: {type(e).__name__}: {e}")
     return {"ok": True}
+
+
+# web access (public HTTPS). fleetctl can't touch nginx/certbot/the firewall itself (it isn't root):
+# it leaves a request file that a root systemd watcher (fleetctl-webaccess.path) picks up, and reads
+# back the status that helper writes.
+WEBACCESS_STATE = Path("/var/lib/fleetctl-webaccess")
+WEBACCESS_REQ = DATA / "web-access-request.json"
+DOMAIN_RE = re.compile(r"^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$")
+LE_EMAIL_RE = re.compile(r"^[A-Za-z0-9._%+-]+@([A-Za-z0-9-]+\.)+[A-Za-z]{2,63}$")   # same as the helper's
+
+
+def webaccess_status() -> dict | None:
+    try:
+        return json.loads((WEBACCESS_STATE / "status.json").read_text())
+    except (OSError, ValueError):
+        return None
+
+
+@api.get("/web-access")
+async def get_web_access():
+    try:
+        log = (WEBACCESS_STATE / "last-run.log").read_text(errors="replace")[-8000:]
+    except OSError:
+        log = ""
+    busy = db.execute("SELECT COUNT(*) FROM jobs WHERE status='running'").fetchone()[0]
+    return {"status": webaccess_status(), "pending": WEBACCESS_REQ.exists(), "log": log,
+            "running_jobs": busy, "helper": (WEBACCESS_STATE / "status.json").exists()}
+
+
+@api.post("/web-access")
+async def set_web_access(body: WebAccessIn, user: dict = Depends(require_user)):
+    domain, email = body.domain.strip().lower(), body.email.strip()
+    if domain and not DOMAIN_RE.match(domain):
+        raise HTTPException(400, "That isn't a valid domain name (for example fleet.example.com)")
+    if email and not LE_EMAIL_RE.match(email):
+        raise HTTPException(400, "That isn't a valid email address")
+    st = webaccess_status() or {}
+    if WEBACCESS_REQ.exists() or st.get("state") == "running":
+        raise HTTPException(409, "A change is already being applied. Wait for it to finish.")
+    if db.execute("SELECT COUNT(*) FROM jobs WHERE status='running'").fetchone()[0]:
+        raise HTTPException(409, "fleetctl restarts while this is applied, which would interrupt the jobs "
+                                 "that are running now. Try again when they've finished.")
+    tmp = WEBACCESS_REQ.with_suffix(".tmp")
+    tmp.write_text(json.dumps({"domain": domain, "email": email, "by": user["username"]}))
+    os.replace(tmp, WEBACCESS_REQ)    # appears atomically, so the watcher never reads half a file
+    return {"ok": True}
+
+
+@api.get("/web-access/dns")
+async def check_dns(domain: str):
+    domain = domain.strip().lower()
+    if not DOMAIN_RE.match(domain):
+        raise HTTPException(400, "That isn't a valid domain name")
+    try:
+        infos = await asyncio.wait_for(asyncio.get_running_loop().getaddrinfo(domain, None, family=socket.AF_INET), 5)
+        return {"domain": domain, "addresses": sorted({i[4][0] for i in infos})}
+    except (OSError, asyncio.TimeoutError):
+        return {"domain": domain, "addresses": []}
 
 
 @api.get("/pubkey", response_class=PlainTextResponse)
