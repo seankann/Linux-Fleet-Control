@@ -56,7 +56,14 @@
           <li class="nav-item" data-nav="commands"><a class="nav-link" href="#commands"><i class="ti ti-terminal-2 me-2"></i>Commands</a></li>
           <li class="nav-item" data-nav="history"><a class="nav-link" href="#history"><i class="ti ti-history me-2"></i>History</a></li>
           <li class="nav-item" data-nav="users"><a class="nav-link" href="#users"><i class="ti ti-users me-2"></i>Users</a></li>
-          <li class="nav-item" data-nav="settings"><a class="nav-link" href="#settings"><i class="ti ti-settings me-2"></i>Settings</a></li>
+          <li class="nav-item dropdown" data-nav="settings">
+            <a class="nav-link dropdown-toggle" href="#settings-smtp" data-bs-toggle="dropdown" data-bs-auto-close="true" role="button" aria-expanded="false"><i class="ti ti-settings me-2"></i>Settings</a>
+            <div class="dropdown-menu">
+              <a class="dropdown-item" href="#settings-smtp" data-sub="settings-smtp"><i class="ti ti-mail-cog me-2"></i>SMTP</a>
+              <a class="dropdown-item" href="#settings-alerts" data-sub="settings-alerts"><i class="ti ti-bell-ringing me-2"></i>Alerts</a>
+              <a class="dropdown-item" href="#settings-letsencrypt" data-sub="settings-letsencrypt"><i class="ti ti-lock me-2"></i>Let's Encrypt</a>
+            </div>
+          </li>
         </ul>
       </div>
     </div>
@@ -263,16 +270,17 @@
       </div></div>
     </section>
 
-    <!-- ======================= SETTINGS ======================= -->
-    <section data-page="settings">
+    <!-- ======================= SETTINGS: SMTP ======================= -->
+    <section data-page="settings-smtp">
       <div class="page-header d-print-none"><div class="container-xl"><div class="row align-items-center">
-        <div class="col"><div class="page-pretitle">Configuration</div><h2 class="page-title">Settings</h2></div>
-        <div class="col-auto"><button class="btn btn-primary" id="setSave" onclick="saveSettings()"><i class="ti ti-device-floppy me-2"></i>Save settings</button></div>
+        <div class="col"><div class="page-pretitle">Settings</div><h2 class="page-title">SMTP</h2></div>
+        <div class="col-auto"><button class="btn btn-primary set-save" onclick="saveSettings()"><i class="ti ti-device-floppy me-2"></i>Save</button></div>
       </div></div></div>
       <div class="page-body"><div class="container-xl"><div class="row row-cards">
-        <div class="col-lg-6">
+        <div class="col-lg-8">
           <div class="card">
-            <div class="card-header"><h3 class="card-title"><i class="ti ti-mail-cog me-2"></i>Email (SMTP)</h3></div>
+            <div class="card-header"><h3 class="card-title"><i class="ti ti-mail-cog me-2"></i>Email server</h3>
+              <div class="card-actions text-secondary small">Used to send alerts and invites.</div></div>
             <div class="card-body">
               <div class="row g-2 mb-3">
                 <div class="col"><label class="form-label">SMTP server</label><input id="smHost" class="form-control" placeholder="smtp.office365.com" autocomplete="off"></div>
@@ -303,9 +311,20 @@
             </div>
           </div>
         </div>
-        <div class="col-lg-6">
-          <div class="card mb-3">
-            <div class="card-header"><h3 class="card-title"><i class="ti ti-bell-ringing me-2"></i>Alerts</h3></div>
+      </div></div></div>
+    </section>
+
+    <!-- ======================= SETTINGS: ALERTS ======================= -->
+    <section data-page="settings-alerts">
+      <div class="page-header d-print-none"><div class="container-xl"><div class="row align-items-center">
+        <div class="col"><div class="page-pretitle">Settings</div><h2 class="page-title">Alerts</h2></div>
+        <div class="col-auto"><button class="btn btn-primary set-save" onclick="saveSettings()"><i class="ti ti-device-floppy me-2"></i>Save</button></div>
+      </div></div></div>
+      <div class="page-body"><div class="container-xl"><div class="row row-cards">
+        <div class="col-lg-8">
+          <div class="alert alert-info d-none" id="alNoSmtp"><i class="ti ti-info-circle me-1"></i>Alerts are sent by email, which isn't set up yet. Add your email server under <a href="#settings-smtp">Settings &gt; SMTP</a>.</div>
+          <div class="card">
+            <div class="card-header"><h3 class="card-title"><i class="ti ti-bell-ringing me-2"></i>Alert emails</h3></div>
             <div class="card-body">
               <div class="mb-3"><label class="form-label">Send alerts to</label>
                 <textarea id="alTo" class="form-control" rows="2" placeholder="ops@example.com, you@example.com"></textarea>
@@ -319,14 +338,16 @@
               <label class="form-check mb-0"><input class="form-check-input" type="checkbox" id="alJob"><span class="form-check-label">A job fails on any server (includes the end of its output)</span></label>
             </div>
           </div>
-          <div class="card">
-            <div class="card-header"><h3 class="card-title"><i class="ti ti-link me-2"></i>fleetctl address</h3></div>
-            <div class="card-body">
-              <input id="appUrl" class="form-control" placeholder="http://100.x.y.z">
-              <div class="form-hint">Used for links in invites and alerts. Use the public <code>https://</code> address if web access is on, otherwise this server's Tailscale IP or MagicDNS name.</div>
-            </div>
-          </div>
         </div>
+      </div></div></div>
+    </section>
+
+    <!-- ======================= SETTINGS: LET'S ENCRYPT ======================= -->
+    <section data-page="settings-letsencrypt">
+      <div class="page-header d-print-none"><div class="container-xl"><div class="row align-items-center">
+        <div class="col"><div class="page-pretitle">Settings</div><h2 class="page-title">Let's Encrypt</h2></div>
+      </div></div></div>
+      <div class="page-body"><div class="container-xl"><div class="row row-cards">
         <div class="col-12">
           <div class="card" id="waCard">
             <div class="card-header">
@@ -382,6 +403,18 @@
                     <pre class="mt-2 small" id="waLog" style="max-height: 320px; overflow: auto; white-space: pre-wrap"></pre></details>
                 </div>
               </div>
+            </div>
+          </div>
+        </div>
+        <div class="col-lg-8">
+          <div class="card">
+            <div class="card-header"><h3 class="card-title"><i class="ti ti-link me-2"></i>Address used in links</h3></div>
+            <div class="card-body">
+              <div class="input-group">
+                <input id="appUrl" class="form-control" placeholder="http://100.x.y.z">
+                <button class="btn btn-primary set-save" onclick="saveSettings()"><i class="ti ti-device-floppy me-1"></i>Save</button>
+              </div>
+              <div class="form-hint">The fleetctl address put in invite and alert emails. Use the public <code>https://</code> address once web access is public, otherwise this server's Tailscale IP or MagicDNS name.</div>
             </div>
           </div>
         </div>
@@ -523,12 +556,16 @@ function confirmBox({ title, body = '', ok = 'Confirm', danger = false }) {
 }
 
 // ---------------- routing (hash based)
-const PAGES = ['run', 'servers', 'commands', 'history', 'users', 'settings'];
+const PAGES = ['run', 'servers', 'commands', 'history', 'users', 'settings-smtp', 'settings-alerts', 'settings-letsencrypt'];
 function route() {
+  if (location.hash === '#settings') return location.replace('#settings-smtp');   // old link
   const page = PAGES.includes(location.hash.slice(1)) ? location.hash.slice(1) : 'run';
   document.querySelectorAll('[data-page]').forEach(s => s.classList.toggle('active', s.dataset.page === page));
-  document.querySelectorAll('[data-nav]').forEach(li => li.classList.toggle('active', li.dataset.nav === page));
-  ({ servers: loadServers, commands: loadCommands, history: loadHistory, users: loadUsers, settings: loadSettings })[page]?.();
+  // A top-level item is active for its own page and for its sub-pages ("settings" for "settings-smtp").
+  document.querySelectorAll('[data-nav]').forEach(li => li.classList.toggle('active', page === li.dataset.nav || page.startsWith(li.dataset.nav + '-')));
+  document.querySelectorAll('[data-sub]').forEach(a => a.classList.toggle('active', a.dataset.sub === page));
+  if (page.startsWith('settings-')) loadSettings();
+  else ({ servers: loadServers, commands: loadCommands, history: loadHistory, users: loadUsers })[page]?.();
 }
 window.addEventListener('hashchange', route);
 
@@ -879,6 +916,7 @@ async function loadSettings() {
   $('#alTo').value = s.alerts.recipients; $('#alAfter').value = s.alerts.offline_after;
   $('#alOffline').checked = s.alerts.on_offline; $('#alOnline').checked = s.alerts.on_online; $('#alJob').checked = s.alerts.on_job_failed;
   $('#appUrl').value = s.app_url || location.origin;
+  $('#alNoSmtp').classList.toggle('d-none', !!(s.smtp.host && s.smtp.from_addr));
   if (!$('#smTestTo').value) $('#smTestTo').value = ME.email || s.alerts.recipients.split(',')[0].trim();
   loadWebAccess(true);
 }
@@ -930,7 +968,7 @@ async function loadWebAccess(fillForm) {
   $('#waLog').textContent = w.log || '(nothing yet)';
   $('#waApply').disabled = busy;
   if (busy) { $('#waLogWrap').open = true; $('#waLog').scrollTop = $('#waLog').scrollHeight; }
-  if (busy && location.hash === '#settings') waTimer = setTimeout(() => loadWebAccess(false), 3000);
+  if (busy && location.hash === '#settings-letsencrypt') waTimer = setTimeout(() => loadWebAccess(false), 3000);
 }
 async function checkDns() {
   const d = $('#waDomain').value.trim(), out = $('#waDnsResult'), btn = $('#waDnsBtn');
@@ -960,7 +998,9 @@ async function applyWebAccess() {
 // Suggest the usual port when the encryption changes, unless a custom port was typed.
 $('#smSec').onchange = () => { if (['587', '465', '25', ''].includes($('#smPort').value)) $('#smPort').value = { starttls: 587, ssl: 465, none: 25 }[$('#smSec').value]; };
 async function saveSettings(quiet) {
-  const btn = $('#setSave'); btn.classList.add('btn-loading'); btn.disabled = true;
+  // Every settings page saves the whole set (all the fields are on the page, just on different tabs).
+  const btns = document.querySelectorAll('.set-save');
+  btns.forEach(b => { b.classList.add('btn-loading'); b.disabled = true; });
   try {
     await api('PUT', '/api/settings', {
       smtp: { host: $('#smHost').value, port: +$('#smPort').value || 587, security: $('#smSec').value, username: $('#smUser').value,
@@ -973,7 +1013,7 @@ async function saveSettings(quiet) {
     await loadSettings();
     return true;
   } catch (e) { toast('danger', e.message, 12000); return false; }
-  finally { btn.classList.remove('btn-loading'); btn.disabled = false; }
+  finally { btns.forEach(b => { b.classList.remove('btn-loading'); b.disabled = false; }); }
 }
 async function testEmail() {
   const btn = $('#smTestBtn'); btn.classList.add('btn-loading'); btn.disabled = true;

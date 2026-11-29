@@ -140,7 +140,7 @@ proxy_read_timeout 120s;
 EOF
 
   {
-    echo "# Managed by fleetctl-webaccess. Change it from the fleetctl Settings page, not by hand."
+    echo "# Managed by fleetctl-webaccess. Change it from fleetctl (Settings > Let's Encrypt), not by hand."
     echo "limit_req_zone \$binary_remote_addr zone=fleetctl_login:10m rate=10r/m;"
     echo "# Tailscale addresses. WireGuard already encrypts that traffic, so plain HTTP is fine there."
     echo "geo \$fleetctl_tailnet { default 0; 100.64.0.0/10 1; fd7a:115c:a1e0::/48 1; }"

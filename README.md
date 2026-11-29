@@ -25,20 +25,20 @@ To also reach the UI from the internet at `https://<your domain>`:
 
 1. Create a DNS A record for the domain that points at your public IP.
 2. On your router, forward TCP ports 80 and 443 to the control server.
-3. In fleetctl, open **Settings > Web access**. Choose **Public**, enter the domain and, if you want, an email address for Let's Encrypt (it's used only for expiry and problem notices), then click **Apply**. **Check DNS** shows what the domain resolves to before you apply.
+3. In fleetctl, open **Settings > Let's Encrypt**. Choose **Public**, enter the domain and, if you want, an email address for Let's Encrypt (it's used only for expiry and problem notices), then click **Apply**. **Check DNS** shows what the domain resolves to before you apply.
 
    Or do the same from the command line:
    ```bash
    sudo bash install-rocky.sh --domain fleet.example.com --email you@example.com
    ```
 
-This puts nginx in front of fleetctl, gets the certificate, and turns on automatic renewal (`certbot-renew.timer`), with nginx reloading after each renewal. The Web access card shows progress, the certificate's expiry date and a log of the last change. The domain and email are saved in `/etc/fleetctl.env`.
+This puts nginx in front of fleetctl, gets the certificate, and turns on automatic renewal (`certbot-renew.timer`), with nginx reloading after each renewal. The Let's Encrypt page shows progress, the certificate's expiry date and a log of the last change. The domain and email are saved in `/etc/fleetctl.env`.
 
 How the page makes these changes: fleetctl doesn't run as root, so it can't change nginx, certbot or the firewall itself. It leaves a small request (just the domain and email) in its data folder. A root systemd watcher (`fleetctl-webaccess.path`) checks the values and applies them with `/usr/local/libexec/fleetctl-webaccess`, a root-owned script that fleetctl can't modify.
 
 - If DNS or port forwarding isn't ready yet, the installer says so and keeps going. The UI still works over Tailscale, and you can rerun the installer once those are in place.
 - From the internet, the UI is HTTPS only: plain HTTP requests are sent to HTTPS. From Tailscale addresses, `http://<tailscale-ip>` keeps working, because Tailscale already encrypts that traffic.
-- To go back to Tailscale only, choose **Tailscale only** on the Web access card, or run `sudo bash install-rocky.sh --no-domain`.
+- To go back to Tailscale only, choose **Tailscale only** under **Settings > Let's Encrypt**, or run `sudo bash install-rocky.sh --no-domain`.
 
 ## 2. Onboard each managed server
 
@@ -113,7 +113,7 @@ sudo nano /etc/fleetctl.env && sudo systemctl restart fleetctl   # change port /
 
 ## Email and alerts
 
-Set up email on the **Settings** page. Enter your SMTP server, port, encryption (STARTTLS, SSL/TLS or none), login and From address, then click **Save & send test** to check it works. Invites and alerts both use these settings.
+Set up email under **Settings > SMTP**. Enter your SMTP server, port, encryption (STARTTLS, SSL/TLS or none), login and From address, then click **Save & send test** to check it works. Invites and alerts both use these settings.
 
 Alerts go to the addresses under **Send alerts to**. You can turn each kind on or off:
 - **A server goes offline.** fleetctl pings every server once a minute (`FLEETCTL_PING_INTERVAL`). An alert is sent after a set number of missed checks in a row (2 by default), so one dropped ping doesn't send an email. You get one email per outage, and servers that go down at the same time share one email.

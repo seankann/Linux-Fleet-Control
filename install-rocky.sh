@@ -6,7 +6,7 @@
 #                                                      # also public over HTTPS with a Let's Encrypt cert
 #   sudo bash install-rocky.sh --no-domain             # go back to Tailscale only
 #
-# Public access can also be set up afterwards from the web UI (Settings > Web access).
+# Public access can also be set up afterwards from the web UI (Settings > Let's Encrypt).
 # The domain and email are saved in /etc/fleetctl.env, so later runs keep them without the flags.
 # Either way, fleetctl only ever reaches the managed servers over Tailscale.
 set -euo pipefail
@@ -189,7 +189,7 @@ DOMAIN="$(env_get FLEETCTL_DOMAIN)"
 if [ -n "$DOMAIN" ] && [ -f "/etc/letsencrypt/live/$DOMAIN/fullchain.pem" ]; then
   echo "fleetctl is running:  https://$DOMAIN   (and http://$TS_IP from your tailnet)"
 else
-  echo "fleetctl is running:  http://$TS_IP   (from your tailnet; public HTTPS can be set up in Settings > Web access)"
+  echo "fleetctl is running:  http://$TS_IP   (from your tailnet; public HTTPS can be set up in Settings > Let's Encrypt)"
 fi
 if [ -n "${NEW_PASS:-}" ]; then
   echo "First login:  admin / $NEW_PASS   (you'll set up two-factor sign-in, then change the password: avatar menu > Change password)"
