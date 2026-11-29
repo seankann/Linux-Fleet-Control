@@ -9,7 +9,9 @@ import hmac
 import os
 import secrets
 import shlex
+import socket
 import sqlite3
+import struct
 import time
 from collections import defaultdict, deque
 from pathlib import Path
@@ -37,6 +39,7 @@ BIND = os.environ.get("FLEETCTL_BIND", "127.0.0.1")
 PORT = int(os.environ.get("FLEETCTL_PORT", "80"))
 MAX_PARALLEL = int(os.environ.get("FLEETCTL_PARALLEL", "10"))
 CONNECT_TIMEOUT = 15
+PING_INTERVAL = int(os.environ.get("FLEETCTL_PING_INTERVAL", "60"))   # seconds between status checks
 
 # Prepended to every script. NEEDRESTART_MODE=l = only *list* services needing restart
 # (don't auto-restart FreeSWITCH mid-call on Debian 12+).
@@ -173,6 +176,100 @@ async def connect(server: dict):
     )
 
 
+# ---------------------------------------------------------------- online status (ping)
+
+STATUS: dict[int, dict] = {}       # server id -> {online, rtt_ms, via, checked, since}
+PING_SEM = asyncio.Semaphore(50)   # cap concurrent pings on big fleets
+
+
+def _icmp_checksum(b: bytes) -> int:
+    if len(b) % 2:
+        b += b"\0"
+    s = sum(struct.unpack(f"!{len(b) // 2}H", b))
+    s = (s >> 16) + (s & 0xFFFF)
+    s += s >> 16
+    return ~s & 0xFFFF
+
+
+async def icmp_ping(host: str, timeout: float = 2.0) -> float | None:
+    """One echo request over an unprivileged ICMP socket (allowed by net.ipv4.ping_group_range).
+    Done in-process because the ping binary can't start under the service's NoNewPrivileges + SELinux.
+    Returns the round trip in ms, or None if there was no reply."""
+    loop = asyncio.get_running_loop()
+    try:
+        infos = await asyncio.wait_for(loop.getaddrinfo(host, None, type=socket.SOCK_DGRAM), 3)
+        fam, addr = infos[0][0], infos[0][4]
+        proto, req, rep = ((socket.IPPROTO_ICMPV6, 128, 129) if fam == socket.AF_INET6
+                           else (socket.IPPROTO_ICMP, 8, 0))
+        sock = socket.socket(fam, socket.SOCK_DGRAM, proto)
+    except (OSError, asyncio.TimeoutError):
+        return None
+    try:
+        sock.setblocking(False)
+        seq, payload = secrets.randbelow(0xFFFF), secrets.token_bytes(16)
+        csum = _icmp_checksum(struct.pack("!BBHHH", req, 0, 0, 0, seq) + payload)
+        t0 = time.monotonic()
+        await loop.sock_sendto(sock, struct.pack("!BBHHH", req, 0, csum, 0, seq) + payload, addr)
+        while (left := t0 + timeout - time.monotonic()) > 0:
+            data = await asyncio.wait_for(loop.sock_recv(sock, 1024), left)
+            # The kernel strips the IP header and routes only replies for this socket to it.
+            if len(data) >= 8 and data[0] == rep and data[6:8] == struct.pack("!H", seq) and data[8:] == payload:
+                return round((time.monotonic() - t0) * 1000, 1)
+        return None
+    except (OSError, asyncio.TimeoutError):
+        return None
+    finally:
+        sock.close()
+
+
+async def probe(host: str, port: int) -> tuple[bool, float | None, str | None]:
+    """ICMP ping first. If that fails (some firewalls drop ICMP), an answering SSH port also counts as online."""
+    rtt = await icmp_ping(host)
+    if rtt is not None:
+        return True, rtt, "ping"
+    try:
+        t0 = time.monotonic()
+        _, w = await asyncio.wait_for(asyncio.open_connection(host, port), 3)
+        w.close()
+        return True, round((time.monotonic() - t0) * 1000, 1), "ssh"
+    except (OSError, asyncio.TimeoutError):
+        return False, None, None
+
+
+async def check_server(s: dict):
+    async with PING_SEM:
+        online, rtt, via = await probe(s["host"], s["port"])
+    now = time.time()
+    prev = STATUS.get(s["id"])
+    since = prev["since"] if prev and prev["online"] == online and prev.get("host") == s["host"] else now
+    STATUS[s["id"]] = {"online": online, "rtt_ms": rtt, "via": via, "checked": now, "since": since, "host": s["host"]}
+
+
+async def status_loop():
+    while True:
+        try:
+            servers = rows("SELECT id, host, port FROM servers")
+            await asyncio.gather(*(check_server(s) for s in servers))
+            for sid in set(STATUS) - {s["id"] for s in servers}:   # forget deleted servers
+                STATUS.pop(sid, None)
+        except Exception as e:   # never let one bad pass kill the loop
+            print(f"status check failed: {type(e).__name__}: {e}", flush=True)
+        await asyncio.sleep(PING_INTERVAL)
+
+
+def status_of(sid: int) -> dict | None:
+    st = STATUS.get(sid)
+    return {k: v for k, v in st.items() if k != "host"} if st else None
+
+
+def check_soon(sid: int):
+    """Check one server right away (after add/edit) instead of waiting for the next pass."""
+    s = row("SELECT id, host, port FROM servers WHERE id=?", sid)
+    if s:
+        t = asyncio.create_task(check_server(s))
+        TASKS.add(t); t.add_done_callback(TASKS.discard)
+
+
 async def run_on_host(jh_id: int, server: dict, script: str, use_sudo: bool, timeout: int):
     async with SEM:
         execute("UPDATE job_hosts SET status='running', started_at=? WHERE id=?", time.time(), jh_id)
@@ -292,6 +389,8 @@ async def startup():
     global SEM
     SEM = asyncio.Semaphore(MAX_PARALLEL)
     init_db()
+    t = asyncio.create_task(status_loop())
+    TASKS.add(t); t.add_done_callback(TASKS.discard)
 
 
 class ServerIn(BaseModel):
@@ -449,13 +548,23 @@ async def pubkey():
 # servers
 @api.get("/servers")
 async def list_servers():
-    return rows("SELECT id,name,host,port,username,tags,notes,fingerprint,os_info,last_seen FROM servers ORDER BY name")
+    out = rows("SELECT id,name,host,port,username,tags,notes,fingerprint,os_info,last_seen FROM servers ORDER BY name")
+    for s in out:
+        s["status"] = status_of(s["id"])
+    return out
+
+
+@api.get("/servers/status")
+async def servers_status():
+    """Just the ping status, for the UI's once-a-minute refresh."""
+    return {"interval": PING_INTERVAL, "servers": {sid: status_of(sid) for sid in STATUS}}
 
 
 @api.post("/servers")
 async def add_server(s: ServerIn):
     sid = execute("INSERT INTO servers(name,host,port,username,tags,notes,created_at) VALUES (?,?,?,?,?,?,?)",
                   s.name.strip(), s.host.strip(), s.port, s.username.strip(), norm_tags(s.tags), s.notes, time.time())
+    check_soon(sid)
     return {"id": sid}
 
 
@@ -466,12 +575,15 @@ async def edit_server(sid: int, s: ServerIn):
             s.name.strip(), s.host.strip(), s.port, s.username.strip(), norm_tags(s.tags), s.notes, sid)
     if old and (old["host"], old["port"]) != (s.host.strip(), s.port):   # new address => re-trust
         execute("UPDATE servers SET host_key=NULL, fingerprint=NULL WHERE id=?", sid)
+        STATUS.pop(sid, None)
+        check_soon(sid)
     return {"ok": True}
 
 
 @api.delete("/servers/{sid}")
 async def delete_server(sid: int):
     execute("DELETE FROM servers WHERE id=?", sid)
+    STATUS.pop(sid, None)
     return {"ok": True}
 
 

@@ -139,7 +139,7 @@
             <div class="card">
               <div class="table-responsive">
                 <table class="table table-vcenter card-table">
-                  <thead><tr><th>Name</th><th>Address</th><th>Tags</th><th>OS</th><th>Last seen</th><th>Host key</th><th class="w-1"></th></tr></thead>
+                  <thead><tr><th>Name</th><th>Status</th><th>Address</th><th>Tags</th><th>OS</th><th>Last seen</th><th>Host key</th><th class="w-1"></th></tr></thead>
                   <tbody id="srvTable"></tbody>
                 </table>
               </div>
@@ -389,6 +389,7 @@ async function loadServers() {
   SERVERS = await api('GET', '/api/servers');
   const ids = new Set(SERVERS.map(s => s.id)); selected = new Set([...selected].filter(i => ids.has(i)));
   renderServerPicker(); renderServerTable();
+  if (SERVERS.some(s => !s.status)) { clearTimeout(pingTimer); pingTimer = setTimeout(refreshStatus, 3000); }
 }
 function renderServerPicker() {
   const f = $('#srvFilter').value.toLowerCase();
@@ -414,6 +415,7 @@ function selectTag(t) { SERVERS.filter(s => s.tags.split(',').includes(t)).forEa
 function renderServerTable() {
   $('#srvTable').innerHTML = SERVERS.map(s => `<tr>
     <td><div class="fw-medium">${esc(s.name)}</div>${s.notes ? `<div class="text-secondary small">${esc(s.notes)}</div>` : ''}</td>
+    <td id="st-${s.id}" class="text-nowrap">${pingBadge(s.status)}</td>
     <td class="font-monospace small">${s.username !== 'fleetctl' ? `<span class="text-danger" title="Should normally be fleetctl">${esc(s.username)}</span>@` : ''}${esc(s.host)}${s.port != 22 ? ':' + s.port : ''}</td>
     <td>${tagChips(s.tags)}</td>
     <td>${s.os_info ? esc(s.os_info) : '<span class="text-secondary">—</span>'}</td>
@@ -429,8 +431,33 @@ function renderServerTable() {
           <div class="dropdown-divider"></div>
           <a class="dropdown-item text-danger" href="#" onclick="deleteServer(${s.id}); return false;"><i class="ti ti-trash me-2"></i>Delete</a>
         </div>
-      </div></div></td></tr>`).join('') || '<tr><td colspan="7" class="text-secondary text-center py-4">No servers yet — follow the onboarding steps below.</td></tr>';
+      </div></div></td></tr>`).join('') || '<tr><td colspan="8" class="text-secondary text-center py-4">No servers yet — follow the onboarding steps below.</td></tr>';
 }
+// ---------------- online status (the control server pings every server once a minute)
+function pingBadge(st) {
+  if (!st) return '<span class="badge bg-secondary-lt" title="Waiting for the first ping"><i class="ti ti-loader-2 me-1"></i>Checking…</span>';
+  const how = st.via === 'ssh' ? 'Ping got no reply, but the SSH port answered' : 'Replied to ping';
+  const tip = `${st.online ? how + (st.rtt_ms != null ? ` (${Math.round(st.rtt_ms)} ms)` : '') : 'No reply to ping or on the SSH port'}`
+    + ` · ${st.online ? 'online' : 'offline'} since ${fmtTime(st.since)} · checked ${fmtAgo(st.checked)}`;
+  return st.online
+    ? `<span class="badge bg-green-lt" title="${esc(tip)}"><span class="status-dot status-dot-animated status-green me-1"></span>Online</span>`
+    : `<span class="badge bg-red-lt" title="${esc(tip)}"><span class="status-dot status-red me-1"></span>Offline</span>`
+      + `<div class="text-secondary small mt-1">since ${fmtAgo(st.since).replace(' ago', '')}</div>`;
+}
+let pingTimer = null;
+async function refreshStatus() {
+  try {
+    const r = await api('GET', '/api/servers/status');
+    for (const s of SERVERS) {
+      s.status = r.servers[s.id] || null;
+      const cell = $('#st-' + s.id); if (cell) cell.innerHTML = pingBadge(s.status);
+    }
+    // Poll again soon while any server is still waiting for its first ping, otherwise once per interval.
+    const waiting = SERVERS.some(s => !s.status);
+    clearTimeout(pingTimer); pingTimer = setTimeout(refreshStatus, waiting ? 3000 : r.interval * 1000);
+  } catch (e) { clearTimeout(pingTimer); pingTimer = setTimeout(refreshStatus, 60000); }
+}
+
 async function testServer(id) {
   const s = SERVERS.find(x => x.id === id), btn = $('#test-' + id);
   btn.classList.add('btn-loading'); btn.disabled = true;
@@ -662,7 +689,8 @@ applyThemeIcon();
 (async () => {
   await loadMe();
   route();
-  loadServers(); loadCommands(); loadPubkey(); editCommand(null);
+  await loadServers(); loadCommands(); loadPubkey(); editCommand(null);
+  refreshStatus();
 })();
 </script>
 </body>
